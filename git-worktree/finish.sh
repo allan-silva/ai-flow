@@ -16,12 +16,12 @@ set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/lib.sh"
 
 usage() { die "usage: finish.sh            (inside the worktree)
-       finish.sh --remove <type>/<name>   (from the main repo, after confirmation)"; }
+       finish.sh --remove <type>/<name> [--discard-ignored]   (from the main repo, after confirmation)"; }
 
 # ------------------------------------------------------------- removal ----
 
 remove_worktree() {
-  local branch="$1" path cwd state
+  local branch="$1" discard_ignored="${2:-0}" path cwd state ignored
   validate_branch_arg "$branch"
   BASE="$(base_branch)"
   [ "$WT_BRANCH" != "$BASE" ] || die "refusing to remove the base branch '$BASE'"
@@ -48,6 +48,18 @@ remove_worktree() {
   state="$(cd "$MAIN_REPO" && pr_state "$WT_BRANCH")"
   [ "$state" = "MERGED" ] ||
     decision "PR for '$WT_BRANCH' is not merged (state: ${state:-no PR}); nothing was removed"
+
+  # Commits made after the merge would be lost by branch -D.
+  check_head_matches_pr "$path" "$WT_BRANCH" "$(cd "$MAIN_REPO" && pr_head_oid "$WT_BRANCH")"
+
+  # git worktree remove also deletes git-ignored files (local DBs, notes).
+  ignored="$(unexpected_ignored "$path")"
+  if [ -n "$ignored" ] && [ "$discard_ignored" != 1 ]; then
+    info "Git-ignored files that removal would delete:"
+    printf '%s\n' "$ignored" | sed 's/^/  /'
+    decision "worktree $path has git-ignored files besides node_modules/, .venv/ and the copied env files. Nothing was removed. Save them first, or, if the user confirms they can be deleted, re-run with --discard-ignored:
+  cd '$MAIN_REPO' && bash '$GWT_SCRIPT_DIR/finish.sh' --remove '$WT_BRANCH' --discard-ignored"
+  fi
 
   git -C "$MAIN_REPO" worktree remove "$path" || die "git worktree remove failed"
   info "Removed worktree $path"
@@ -127,10 +139,17 @@ finish_here() {
 # merged_decision <branch>: PR merged and local HEAD == PR head. Ask for the
 # removal confirmation (exit 2) with the exact command to run.
 merged_decision() {
-  local branch="$1"
+  local branch="$1" ignored note=""
+  ignored="$(unexpected_ignored "$CUR_TOP")"
+  if [ -n "$ignored" ]; then
+    info "Git-ignored files that removal would delete:"
+    printf '%s\n' "$ignored" | sed 's/^/  /'
+    note="
+WARNING: the worktree has the git-ignored files listed above (besides node_modules/, .venv/ and the copied env files); they would be deleted. --remove stops on them unless --discard-ignored is added, which needs its own confirmation."
+  fi
   decision "PR for '$branch' is MERGED and the local branch matches it (nothing was pushed). Removal needs explicit confirmation. After the user confirms, run from the main repo:
   cd '$MAIN_REPO' && bash '$GWT_SCRIPT_DIR/finish.sh' --remove '$branch'
-This removes $CUR_TOP (git worktree remove, no --force), deletes the local branch with -D and prunes."
+This removes $CUR_TOP (git worktree remove, no --force), deletes the local branch with -D and prunes.$note"
 }
 
 # ------------------------------------------------------------------ main ----
@@ -139,6 +158,11 @@ resolve_context
 case "$#:${1:-}" in
   0:) ;;
   2:--remove) remove_worktree "$2"; exit 0 ;;
+  3:--remove)
+    [ "$3" = "--discard-ignored" ] || usage
+    remove_worktree "$2" 1
+    exit 0
+    ;;
   *) usage ;;
 esac
 

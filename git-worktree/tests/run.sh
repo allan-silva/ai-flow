@@ -386,13 +386,52 @@ run "$APP" finish.sh --remove feat/open
 expect_rc 2 "--remove refused when the PR is not merged"
 check "  ...worktree kept" test -d "$TOP/.worktrees/app/feat-open"
 
+# Item 2: a commit made after the merge must block the removal.
+commit_in "$WT" late.txt "late" "late commit after merge"
+LATE="$(git -C "$WT" rev-parse HEAD)"
 run "$APP" finish.sh --remove feat/done
-expect_rc 0 "--remove after merge, from the main repo"
+expect_rc 2 "--remove with a local commit after the PR head"
+check "  ...lists the unpushed commit" out_has "late commit after merge"
+check "  ...worktree kept" test -d "$WT"
+check "  ...branch kept, commit still reachable" \
+  test "$(git -C "$APP" rev-parse refs/heads/feat/done)" = "$LATE"
+gh_set feat/done MERGED "$LATE" # pretend the PR head includes it
+
+# Item 3: ignored files. node_modules/ and a copied .env do not block.
+mkdir -p "$WT/node_modules/pkg"
+printf 'x\n' >"$WT/node_modules/pkg/index.js"
+printf 'db\n' >"$WT/local.db"
+printf 'local.db\n' >>"$WT/.gitignore"
+git -C "$WT" commit -q -am "ignore local.db"
+gh_set feat/done MERGED "$(git -C "$WT" rev-parse HEAD)"
+run "$APP" finish.sh --remove feat/done
+expect_rc 2 "--remove with an unexpected ignored file"
+check "  ...lists local.db" grep -q '^  local.db$' "$OUT"
+check "  ...does not list node_modules or .env" sh -c "! grep -Eq '^  (node_modules/|\.env)' '$OUT'"
+check "  ...worktree kept" test -f "$WT/local.db"
+run "$WT" finish.sh
+expect_rc 2 "finish confirmation mentions the ignored file"
+check "  ...warning about --discard-ignored" out_has "unless --discard-ignored"
+
+run "$APP" finish.sh --remove feat/done --discard-ignored
+expect_rc 0 "--remove after merge with --discard-ignored, from the main repo"
 check "worktree folder removed" test ! -e "$WT"
 check "local branch deleted (with -D: not merged locally)" \
   sh -c "! git -C '$APP' show-ref --verify --quiet refs/heads/feat/done"
 check "worktree no longer registered" sh -c "! git -C '$APP' worktree list | grep -q feat-done"
 check "main repo untouched (on main, clean)" main_untouched
+
+# Expected ignored entries only (node_modules/ + copied .env): no block.
+WT3="$TOP/.worktrees/app/feat-plain"
+run "$APP" new.sh feat/plain
+commit_in "$WT3" p.txt "p" "plain feature"
+mkdir -p "$WT3/node_modules/pkg"
+printf 'x\n' >"$WT3/node_modules/pkg/index.js"
+gh_set feat/plain MERGED "$(git -C "$WT3" rev-parse HEAD)"
+check "  (fixture: worktree has .env and node_modules/)" sh -c "test -f '$WT3/.env' && test -d '$WT3/node_modules'"
+run "$APP" finish.sh --remove feat/plain
+expect_rc 0 "--remove with only node_modules/ and copied .env ignored"
+check "  ...worktree removed" test ! -e "$WT3"
 
 run "$APP" new.sh chore/empty
 run "$TOP/.worktrees/app/chore-empty" finish.sh

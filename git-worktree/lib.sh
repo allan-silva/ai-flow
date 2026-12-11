@@ -339,7 +339,10 @@ unexpected_ignored() {
     copy_list="$(config_get copy)"
     use_env=0
   fi
-  git -C "$dir" status --porcelain --ignored -z | while IFS= read -r -d '' entry; do
+  # --ignored=matching + -uall: list each ignored path itself (plain
+  # --ignored would collapse "packages/" when it only holds an ignored .env),
+  # while an ignored directory such as node_modules/ stays one entry.
+  git -C "$dir" status --porcelain --ignored=matching --untracked-files=all -z | while IFS= read -r -d '' entry; do
     case "$entry" in "!! "*) ;; *) continue ;; esac
     path="${entry#!! }"
     base="$(basename "$path")"
