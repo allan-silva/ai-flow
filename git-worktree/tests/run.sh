@@ -329,7 +329,30 @@ expect_rc 2 "sync with a dirty worktree"
 rm "$WT/dirty.txt"
 
 run "$APP" sync.sh
-expect_rc 1 "sync refused in the main repo"
+expect_rc 1 "sync without argument refused in the main repo"
+check "  ...with the existing message" out_has "run this inside a worktree"
+
+# Control from the main repo: sync/finish <type>/<name>.
+run "$APP" new.sh feat/root-rb
+commit_in "$TOP/.worktrees/app/feat-root-rb" r.txt "r" "root rebase feature"
+upstream_commit d.txt "d" "upstream d"
+run "$APP" sync.sh feat/root-rb
+expect_rc 0 "sync feat/root-rb from the main repo (unpublished)"
+check "  ...used rebase" out_has "rebasing onto origin/main"
+check "  ...rebased onto the new origin/main" \
+  git -C "$TOP/.worktrees/app/feat-root-rb" merge-base --is-ancestor origin/main HEAD
+check "  ...main repo untouched (on main, clean)" main_untouched
+
+git -C "$TOP/.worktrees/app/feat-root-rb" push -q -u origin feat/root-rb
+upstream_commit e.txt "e" "upstream e"
+run "$APP" sync.sh feat/root-rb
+expect_rc 0 "sync feat/root-rb from the main repo (published)"
+check "  ...used merge" out_has "merging origin/main"
+
+run "$APP" sync.sh feat/nope
+expect_rc 1 "sync of an unknown branch"
+run "$APP" sync.sh bogus/x
+expect_rc 1 "sync with an invalid argument"
 
 # ==================================================================================
 section "finish"
@@ -432,6 +455,24 @@ check "  (fixture: worktree has .env and node_modules/)" sh -c "test -f '$WT3/.e
 run "$APP" finish.sh --remove feat/plain
 expect_rc 0 "--remove with only node_modules/ and copied .env ignored"
 check "  ...worktree removed" test ! -e "$WT3"
+
+# finish <type>/<name> from the main repo.
+WT4="$TOP/.worktrees/app/feat-root-fin"
+run "$APP" new.sh feat/root-fin
+commit_in "$WT4" f.txt "f" "Root finish feature"
+run "$APP" finish.sh feat/root-fin
+expect_rc 2 "finish feat/root-fin from the main repo"
+check "  ...awaiting merge" out_has "awaiting merge"
+check "  ...branch pushed" test -n "$(git -C "$REMOTE" branch --list feat/root-fin)"
+check "  ...PR created" grep -q "head=feat/root-fin" "$GH_STUB_DIR/create.log"
+gh_set feat/root-fin MERGED "$(git -C "$WT4" rev-parse HEAD)"
+run "$APP" finish.sh feat/root-fin
+expect_rc 2 "finish feat/root-fin after merge asks for confirmation"
+run "$APP" finish.sh --remove feat/root-fin
+expect_rc 0 "  ...then --remove from the main repo"
+check "  ...worktree removed" test ! -e "$WT4"
+run "$APP" finish.sh feat/nope
+expect_rc 1 "finish of an unknown branch"
 
 run "$APP" new.sh chore/empty
 run "$TOP/.worktrees/app/chore-empty" finish.sh

@@ -1,21 +1,26 @@
 #!/usr/bin/env bash
-# finish.sh                      (run inside the worktree)
-#   1. dirty tree               -> exit 2
-#   2. git push -u origin <branch>; create the PR with gh if there is none
-#   3. PR not merged            -> exit 2 ("awaiting merge"), nothing removed
-#   4. PR merged                -> exit 2 asking for removal confirmation and
-#                                  printing the command for step 5
+# finish.sh                  (run inside the worktree)
+# finish.sh <type>/<name>    (run from the main repo or anywhere in the app)
+#   1. dirty tree                          -> exit 2
+#   2. read the PR state and head with gh BEFORE pushing
+#   3. PR merged, local HEAD == PR head    -> exit 2 asking for removal
+#                                             confirmation (no push)
+#      PR merged, local has other commits  -> exit 2 listing them (no push)
+#      PR closed                           -> exit 2 (no push)
+#   4. no PR or PR open: git push -u origin <branch>, create the PR if
+#      needed, then exit 2 ("awaiting merge"). Nothing is removed.
 #
-# finish.sh --remove <type>/<name>   (run from the main repo, after the user
-#                                     explicitly confirmed the removal)
-#   5. re-checks clean + merged, then: git worktree remove (no --force),
-#      git branch -D <branch>, git worktree prune.
+# finish.sh --remove <type>/<name> [--discard-ignored]
+#   (from the main repo, after the user explicitly confirmed the removal)
+#   5. re-checks: clean tree, PR merged, HEAD == PR head, no unexpected
+#      git-ignored files (unless --discard-ignored); then git worktree remove
+#      (no --force), git branch -D <branch>, git worktree prune.
 #
 # Exit: 0 ok, 1 error, 2 needs a decision.
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/lib.sh"
 
-usage() { die "usage: finish.sh            (inside the worktree)
+usage() { die "usage: finish.sh [<type>/<name>]
        finish.sh --remove <type>/<name> [--discard-ignored]   (from the main repo, after confirmation)"; }
 
 # ------------------------------------------------------------- removal ----
@@ -157,6 +162,8 @@ This removes $CUR_TOP (git worktree remove, no --force), deletes the local branc
 resolve_context
 case "$#:${1:-}" in
   0:) ;;
+  1:-*) usage ;;
+  1:*) enter_worktree "$1" ;;
   2:--remove) remove_worktree "$2"; exit 0 ;;
   3:--remove)
     [ "$3" = "--discard-ignored" ] || usage

@@ -149,3 +149,8 @@ if [ -d "$TOP/.claude/skills" ]; then
 else
   info "Next:     cd '$WT_DIR' && claude"
 fi
+# The branch has no upstream until the first push (--no-track above), so a
+# bare `git push` needs -u once. Only a tip: the git config is never changed.
+if [ "$(git -C "$MAIN_REPO" config --get push.autoSetupRemote || true)" != "true" ]; then
+  info "Tip:      first push with 'git push -u origin $WT_BRANCH' (or: git config --global push.autoSetupRemote true)"
+fi

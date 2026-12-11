@@ -23,8 +23,12 @@ the current directory unless stated otherwise:
 |---|---|---|
 | `new <type>/<name>` | `bash "${CLAUDE_SKILL_DIR}/new.sh" "<type>/<name>"` | main repo or any worktree |
 | `list` | `bash "${CLAUDE_SKILL_DIR}/list.sh"` | main repo or any worktree |
-| `sync` | `bash "${CLAUDE_SKILL_DIR}/sync.sh"` | inside a worktree |
-| `finish` | `bash "${CLAUDE_SKILL_DIR}/finish.sh"` | inside a worktree |
+| `sync [<type>/<name>]` | `bash "${CLAUDE_SKILL_DIR}/sync.sh" ["<type>/<name>"]` | main repo or any worktree |
+| `finish [<type>/<name>]` | `bash "${CLAUDE_SKILL_DIR}/finish.sh" ["<type>/<name>"]` | main repo or any worktree |
+
+`sync` and `finish` act on the worktree of `<type>/<name>` when it is given,
+so everything can be driven from the main repo. Without it, they act on the
+worktree the command runs in (and fail in the main repo).
 
 `type` is one of `feat fix chore refactor docs test`. The name has no spaces
 or slashes. If the action is missing or unknown, show this table and stop.
@@ -36,7 +40,8 @@ started in the top directory), ask which app to use and run the script from
 ## Exit codes
 
 - `0`: success. Summarize the output (for `new`: path, branch, install
-  result, and the `Next:` line to copy, `cd <folder> && claude [--add-dir <top>]`). Report any `warning:` lines.
+  result, the `Next:` line to copy, `cd <folder> && claude [--add-dir <top>]`,
+  and the `Tip:` line about the first push when it is printed). Report any `warning:` lines.
 - `1`: error. Show the `error:` line and stop. Do not retry with other flags.
 - `2`: a decision is needed. **Stop.** Explain the `decision needed:` message
   in plain words, then ask the user what to do. Do not fix it yourself.
@@ -54,13 +59,23 @@ started in the top directory), ask which app to use and run the script from
   whether to commit or stash first.
 - **finish**:
   - "awaiting merge": report the PR state and that nothing was removed.
+  - "CLOSED": the PR was closed without merging; nothing was pushed.
+  - "merged, but the local branch has commits that are not in it" (or "is
+    behind" / "differs"): show the listed commits. Nothing was pushed or
+    removed. Ask the user what to do; never discard commits yourself.
   - "MERGED ... needs explicit confirmation": ask the user to confirm that
-    the worktree folder and the local branch can be removed. Only after a
-    clear "yes", run the exact command the script printed. It changes to the
-    main repo first, because a script cannot remove the directory it runs in:
+    the worktree folder and the local branch can be removed. If the output
+    lists git-ignored files that would be deleted, show them and say so.
+    Only after a clear "yes", run the exact command the script printed. It
+    changes to the main repo first, because a script cannot remove the
+    directory it runs in:
     `cd '<main repo>' && bash '<skill dir>/finish.sh' --remove '<type>/<name>'`.
-    Afterwards, tell the user that the folder this session was started in no
-    longer exists, so they should exit and continue from the main repo.
+  - `--remove` stopped on git-ignored files: list them and ask whether they
+    can be deleted. Only after an explicit "yes" for those files, re-run the
+    printed command with `--discard-ignored`.
+  - After a removal, if this session was started inside the removed
+    worktree, tell the user that its folder no longer exists, so they
+    should exit and continue from the main repo.
 
 ## Rules
 
@@ -69,6 +84,8 @@ started in the top directory), ask which app to use and run the script from
 - Never touch the base branch, and never change the main repo except for the
   `git pull --ff-only` the scripts already do.
 - Run nothing for this skill unless the user invoked `/git-worktree`.
+- The scripts are shortcuts. Every worktree is a normal git checkout, and
+  plain git commands inside it work without this skill.
 
 ## Per-app config (optional)
 

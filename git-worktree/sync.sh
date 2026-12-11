@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# sync.sh   (run inside a worktree)
+# sync.sh                   (run inside a worktree)
+# sync.sh <type>/<name>     (run from the main repo or anywhere in the app)
 # Brings the current feature branch up to date with origin/<base>:
 #   - branch never published  -> git rebase origin/<base>
 #   - branch already published -> git merge origin/<base>  (never rebase it)
@@ -7,9 +8,12 @@
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/lib.sh"
 
-[ "$#" -eq 0 ] || die "usage: sync.sh"
+[ "$#" -le 1 ] || die "usage: sync.sh [<type>/<name>]"
 
 resolve_context
+if [ "$#" -eq 1 ]; then
+  enter_worktree "$1"
+fi
 require_worktree
 BRANCH="$(current_branch)"
 

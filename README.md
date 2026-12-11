@@ -36,6 +36,28 @@ maintain.
    root), and `tests/run.sh`.
 4. Run the tests and commit.
 
+## git-worktree: driving it from the main repo, or with plain git
+
+Everything can be controlled from the main repo (`<top>/<app>`):
+
+```
+/git-worktree new feat/login          # creates <top>/.worktrees/<app>/feat-login
+/git-worktree list
+/git-worktree sync feat/login         # rebase (unpublished) or merge (published)
+/git-worktree finish feat/login       # push + PR; after merge, confirm removal
+```
+
+The scripts are shortcuts. Every worktree is a normal git checkout, so in a
+terminal opened directly inside one, plain `git` works without the skill.
+Because `new` creates the branch without an upstream (`--no-track`), the
+first push needs `git push -u origin <branch>`. After that, bare
+`git push` / `git pull` work. To skip the `-u`, set it once yourself:
+`git config --global push.autoSetupRemote true`. The skill never changes
+your git config. It only prints this tip.
+
+The main repo is a read-only reference. The scripts only run
+`git pull --ff-only` on its base branch there.
+
 ## Important: root skills and the top directory
 
 Verified with Claude Code 2.1.345: Claude Code loads project skills **only**
