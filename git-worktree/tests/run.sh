@@ -38,7 +38,8 @@ cat >"$STUB/pnpm" <<'EOF'
 #!/usr/bin/env bash
 printf 'pnpm %s | cwd=%s\n' "$*" "$(pwd -P)" >>"$STUB_LOG"
 EOF
-# gh stub: PR state per branch lives in $GH_STUB_DIR/<branch with / -> _>.
+# gh stub: per branch (/ -> _), $GH_STUB_DIR/<key> holds the PR state and
+# $GH_STUB_DIR/<key>.oid its headRefOid. Set them with gh_set in the tests.
 cat >"$STUB/gh" <<'EOF'
 #!/usr/bin/env bash
 key() { printf '%s' "$1" | tr '/' '_'; }
@@ -46,7 +47,17 @@ case "${1:-} ${2:-}" in
   "pr view")
     f="$GH_STUB_DIR/$(key "$3")"
     [ -f "$f" ] || { echo "no pull requests found for branch \"$3\"" >&2; exit 1; }
-    cat "$f" ;;
+    field=""
+    shift 3
+    while [ "$#" -gt 0 ]; do
+      case "$1" in --json) field="$2"; shift ;; esac
+      shift
+    done
+    case "$field" in
+      state) cat "$f" ;;
+      headRefOid) cat "$f.oid" 2>/dev/null || true ;;
+      *) echo "gh stub: unsupported --json $field" >&2; exit 1 ;;
+    esac ;;
   "pr create")
     shift 2; head=""; title=""
     while [ "$#" -gt 0 ]; do
@@ -54,6 +65,7 @@ case "${1:-} ${2:-}" in
       shift
     done
     echo OPEN >"$GH_STUB_DIR/$(key "$head")"
+    git rev-parse "$head" >"$GH_STUB_DIR/$(key "$head").oid"
     printf 'create head=%s title=%s\n' "$head" "$title" >>"$GH_STUB_DIR/create.log"
     echo "https://github.example/pr/1" ;;
   *) echo "gh stub: unsupported: $*" >&2; exit 1 ;;
@@ -98,6 +110,14 @@ check() {
 }
 out_has() { grep -q -- "$1" "$OUT"; }
 section() { printf '\n## %s\n' "$1"; }
+
+# gh_set <branch> <state> [headRefOid]: configure the gh stub.
+gh_set() {
+  local k
+  k="$(printf '%s' "$1" | tr '/' '_')"
+  echo "$2" >"$GH_STUB_DIR/$k"
+  if [ "$#" -ge 3 ]; then echo "$3" >"$GH_STUB_DIR/$k.oid"; fi
+}
 
 # --- fixture ----------------------------------------------------------------------
 # fixture <name>: sets REMOTE, TOP, APP (main repo), OTHER (second clone).
@@ -256,7 +276,7 @@ run "$APP" new.sh feat/clean
 run "$APP" new.sh feat/dirty
 printf 'wip\n' >"$TOP/.worktrees/app/feat-dirty/wip.txt"
 commit_in "$TOP/.worktrees/app/feat-clean" a.txt "a" "add a"
-echo OPEN >"$GH_STUB_DIR/feat_clean"
+gh_set feat/clean OPEN
 run "$APP" list.sh
 expect_rc 0 "list"
 check "main repo listed" out_has "app (main repo)"
@@ -333,11 +353,26 @@ check "PR created with the commit subject as title" \
   grep -q "create head=feat/done title=Add done feature" "$GH_STUB_DIR/create.log"
 check "worktree kept" test -d "$WT"
 
-echo MERGED >"$GH_STUB_DIR/feat_done"
+# Simulate the merge on the host: PR MERGED at the pushed head, and the
+# head branch auto-deleted on origin.
+gh_set feat/done MERGED "$(git -C "$WT" rev-parse HEAD)"
+git -C "$REMOTE" branch -q -D feat/done
 run "$WT" finish.sh
 expect_rc 2 "finish with PR merged asks for confirmation"
 check "prints the removal command" out_has "finish.sh' --remove 'feat/done'"
 check "worktree still kept" test -d "$WT"
+check "merged + deleted remote branch is NOT re-created" test -z "$(git -C "$REMOTE" branch --list feat/done)"
+
+WT2="$TOP/.worktrees/app/feat-extra"
+run "$APP" new.sh feat/extra
+commit_in "$WT2" e.txt "e" "extra feature"
+gh_set feat/extra MERGED "$(git -C "$WT2" rev-parse HEAD)"
+commit_in "$WT2" e2.txt "e2" "commit after the merge"
+run "$WT2" finish.sh
+expect_rc 2 "finish: PR merged but local has an extra commit"
+check "  ...lists the extra commit" out_has "commit after the merge"
+check "  ...nothing pushed" test -z "$(git -C "$REMOTE" branch --list feat/extra)"
+check "  ...no PR created" sh -c "! grep -q 'head=feat/extra' '$GH_STUB_DIR/create.log'"
 
 run "$WT" finish.sh --remove feat/done
 expect_rc 2 "--remove from inside the worktree is refused"
@@ -346,7 +381,7 @@ check "  ...worktree still kept" test -d "$WT"
 
 run "$APP" new.sh feat/open
 commit_in "$TOP/.worktrees/app/feat-open" o.txt "o" "open feature"
-echo OPEN >"$GH_STUB_DIR/feat_open"
+gh_set feat/open OPEN "$(git -C "$TOP/.worktrees/app/feat-open" rev-parse HEAD)"
 run "$APP" finish.sh --remove feat/open
 expect_rc 2 "--remove refused when the PR is not merged"
 check "  ...worktree kept" test -d "$TOP/.worktrees/app/feat-open"

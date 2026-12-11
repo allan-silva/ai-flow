@@ -112,6 +112,27 @@ json_parser() {
   fi
 }
 
+# config_has <key>: true when the config exists and has the key (even when
+# its value is empty, e.g. "copy": []).
+config_has() {
+  local key="$1" file parser
+  has_config || return 1
+  file="$(config_file)"
+  parser="$(json_parser)" || exit 1
+  case "$parser" in
+    jq) [ "$(jq -r --arg k "$key" 'type == "object" and has($k)' "$file")" = "true" ] ;;
+    python3)
+      python3 -c '
+import json, sys
+with open(sys.argv[1]) as fh:
+    data = json.load(fh)
+sys.exit(0 if isinstance(data, dict) and sys.argv[2] in data else 1)
+' "$file" "$key"
+      ;;
+    *) die "unknown JSON parser: $parser" ;;
+  esac
+}
+
 # config_get <key>: prints a string value, or one line per element when the
 # value is an array. Prints nothing when there is no config or no such key.
 config_get() {
@@ -266,4 +287,84 @@ worktree_path_for_branch() {
 pr_state() {
   have gh || return 0
   gh pr view "$1" --json state --jq .state 2>/dev/null || true
+}
+
+# pr_head_oid <branch>: prints the PR's head commit (headRefOid), or nothing
+# when there is no PR or gh is unavailable. Run from inside the repository.
+pr_head_oid() {
+  have gh || return 0
+  gh pr view "$1" --json headRefOid --jq .headRefOid 2>/dev/null || true
+}
+
+# commits_not_in <oid> [dir]: prints `git log --oneline <oid>..HEAD` for the
+# checkout in dir, fetching <oid> from origin first when it is not local.
+# Fails when the commit cannot be found.
+commits_not_in() {
+  local oid="$1" dir="${2:-.}"
+  if ! git -C "$dir" cat-file -e "$oid^{commit}" 2>/dev/null; then
+    git -C "$dir" fetch --quiet origin "$oid" 2>/dev/null || true
+  fi
+  git -C "$dir" cat-file -e "$oid^{commit}" 2>/dev/null || return 1
+  git -C "$dir" log --oneline "$oid..HEAD"
+}
+
+# check_head_matches_pr <dir> <branch> <oid>: returns when the worktree HEAD
+# is exactly the PR head; otherwise exits 2 listing what would be lost.
+check_head_matches_pr() {
+  local dir="$1" branch="$2" oid="$3" head extra
+  [ -n "$oid" ] ||
+    decision "could not read the PR head commit for '$branch' from gh; cannot prove no commits would be lost. Nothing was removed or pushed."
+  head="$(git -C "$dir" rev-parse HEAD)"
+  [ "$head" != "$oid" ] || return 0
+  if ! extra="$(commits_not_in "$oid" "$dir")"; then
+    decision "local '$branch' (${head}) differs from the merged PR head ($oid), and that commit is not available locally to compare. Nothing was removed or pushed."
+  fi
+  if [ -n "$extra" ]; then
+    info "Commits in local '$branch' that are not in the merged PR:"
+    printf '%s\n' "$extra" | sed 's/^/  /'
+    decision "the PR for '$branch' is merged, but the local branch has commits that are not in it. Nothing was pushed, no PR was created, nothing was removed. Open a new branch/PR for them, or discard them yourself."
+  fi
+  decision "local '$branch' ($head) is behind the merged PR head ($oid). No commits would be lost, but it is not the merged state; update the branch to $oid yourself before removing. Nothing was removed."
+}
+
+# ---------------------------------------------------------- ignored files ----
+
+# unexpected_ignored <dir>: prints git-ignored paths in the worktree that
+# `git worktree remove` would delete and that are not expected: anything
+# except node_modules/, .venv/ and the files new.sh copies (config 'copy'
+# list, or .env* when the config has no 'copy' key).
+unexpected_ignored() {
+  local dir="$1" copy_list="" use_env=1 entry path base
+  if has_config && config_has copy; then
+    copy_list="$(config_get copy)"
+    use_env=0
+  fi
+  git -C "$dir" status --porcelain --ignored -z | while IFS= read -r -d '' entry; do
+    case "$entry" in "!! "*) ;; *) continue ;; esac
+    path="${entry#!! }"
+    base="$(basename "$path")"
+    case "$base" in node_modules | .venv) continue ;; esac
+    if [ "$use_env" = 1 ]; then
+      case "$path" in */) ;; *) case "$base" in .env*) continue ;; esac ;; esac
+    elif [ -n "$copy_list" ] && printf '%s\n' "$copy_list" | grep -Fxq -- "$path"; then
+      continue
+    fi
+    printf '%s\n' "$path"
+  done
+}
+
+# ------------------------------------------------------ select a worktree ----
+
+# enter_worktree <type>/<name>: cd into the worktree of that branch and
+# re-resolve the context, so a command can be run from the main repo.
+enter_worktree() {
+  local path
+  validate_branch_arg "$1"
+  ref_exists "refs/heads/$WT_BRANCH" || die "unknown branch '$WT_BRANCH'"
+  path="$(worktree_path_for_branch "$WT_BRANCH")"
+  [ -n "$path" ] || die "no worktree has branch '$WT_BRANCH' checked out"
+  [ "$path" != "$MAIN_REPO" ] || die "'$WT_BRANCH' is checked out in the main repo, not in a worktree"
+  [ -d "$path" ] || die "worktree folder for '$WT_BRANCH' is missing: $path"
+  cd "$path"
+  resolve_context
 }

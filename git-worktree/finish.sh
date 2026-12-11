@@ -62,7 +62,7 @@ remove_worktree() {
 # ------------------------------------------------------- publish + check ----
 
 finish_here() {
-  local branch title body count state url
+  local branch title body count="" state url
   require_worktree
   branch="$(current_branch)"
   BASE="$(base_branch)"
@@ -77,21 +77,41 @@ finish_here() {
   fetch_origin
   TARGET="$(base_ref "$BASE")"
 
-  info "Pushing $branch to origin..."
-  git push -u origin "$branch" || die "git push failed (if it was rejected, run sync first)"
+  if ! have gh; then
+    info "Pushing $branch to origin..."
+    git push -u origin "$branch" || die "git push failed (if it was rejected, run sync first)"
+    die "gh is not available: branch pushed, but the PR cannot be created or checked"
+  fi
 
-  have gh || die "gh is not available: branch pushed, but the PR cannot be created or checked"
-
+  # Check the PR before pushing: after a merge the host may have deleted the
+  # head branch, and pushing again would re-create it.
   state="$(pr_state "$branch")"
+  case "$state" in
+    MERGED)
+      check_head_matches_pr "$CUR_TOP" "$branch" "$(pr_head_oid "$branch")"
+      merged_decision "$branch"
+      ;;
+    CLOSED)
+      decision "PR for '$branch' was CLOSED without merging; nothing was pushed or removed"
+      ;;
+  esac
+
+  # No PR yet, or an open one: push, then create the PR if needed.
   if [ -z "$state" ]; then
     count="$(git rev-list --count "$TARGET..HEAD")"
     [ "$count" -gt 0 ] ||
-      decision "'$branch' has no commits ahead of $TARGET; there is nothing to open a PR for"
+      decision "'$branch' has no commits ahead of $TARGET; there is nothing to push or open a PR for"
+  fi
+
+  info "Pushing $branch to origin..."
+  git push -u origin "$branch" || die "git push failed (if it was rejected, run sync first)"
+
+  if [ -z "$state" ]; then
     # Title: the commit subject when there is one commit, else the branch.
     if [ "$count" -eq 1 ]; then
       title="$(git log -1 --format=%s)"
     else
-      title="$WT_TYPE_FROM_BRANCH: $(printf '%s' "${branch#*/}" | tr '_-' '  ')"
+      title="${branch%%/*}: $(printf '%s' "${branch#*/}" | tr '_-' '  ')"
     fi
     body="$(printf '## Commits\n\n%s\n' "$(git log --reverse --format='- %s' "$TARGET..HEAD")")"
     info "Creating PR: $title"
@@ -101,19 +121,16 @@ finish_here() {
     state="$(pr_state "$branch")"
   fi
 
-  case "$state" in
-    MERGED)
-      decision "PR for '$branch' is MERGED. Removal needs explicit confirmation. After the user confirms, run from the main repo:
+  decision "awaiting merge: PR for '$branch' is ${state:-OPEN}; nothing was removed. Run finish again after it is merged."
+}
+
+# merged_decision <branch>: PR merged and local HEAD == PR head. Ask for the
+# removal confirmation (exit 2) with the exact command to run.
+merged_decision() {
+  local branch="$1"
+  decision "PR for '$branch' is MERGED and the local branch matches it (nothing was pushed). Removal needs explicit confirmation. After the user confirms, run from the main repo:
   cd '$MAIN_REPO' && bash '$GWT_SCRIPT_DIR/finish.sh' --remove '$branch'
 This removes $CUR_TOP (git worktree remove, no --force), deletes the local branch with -D and prunes."
-      ;;
-    CLOSED)
-      decision "PR for '$branch' was CLOSED without merging; nothing was removed"
-      ;;
-    *)
-      decision "awaiting merge: PR for '$branch' is ${state:-OPEN}; nothing was removed. Run finish again after it is merged."
-      ;;
-  esac
 }
 
 # ------------------------------------------------------------------ main ----
@@ -125,6 +142,4 @@ case "$#:${1:-}" in
   *) usage ;;
 esac
 
-WT_TYPE_FROM_BRANCH="$(current_branch)"
-WT_TYPE_FROM_BRANCH="${WT_TYPE_FROM_BRANCH%%/*}"
 finish_here
