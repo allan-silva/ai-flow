@@ -96,7 +96,8 @@ started in the top directory), ask which app to use and run the script from
 ```
 
 - `copy`: files relative to the main repo, copied into new worktrees (never
-  overwritten). Without a config, git-ignored `.env*` files are copied.
+  overwritten). Without a config, or when the config has no `copy` key,
+  git-ignored `.env*` files are copied. `"copy": []` copies nothing.
 - `install`: run in the new worktree. It is split on spaces and run without a
   shell, so pipes, `&&` and quotes are not supported. When it is empty or missing, the
   installer is detected from the lockfile: pnpm, bun, yarn, npm (`npm ci`),

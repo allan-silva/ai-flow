@@ -3,7 +3,7 @@
 #
 # Builds, in a fresh temporary directory, a bare "origin" remote, the app
 # clone (main repo), and a second clone ("other") used to push upstream
-# changes. `code`, `pnpm` and `gh` are replaced by stubs on PATH, so nothing
+# changes. `code`, `pnpm`, `pip` and `gh` are replaced by stubs on PATH, so nothing
 # is opened, installed or sent to GitHub. Your global git config is not used.
 #
 # The temporary directory is left in place (the skill never uses rm -rf);
@@ -37,6 +37,10 @@ EOF
 cat >"$STUB/pnpm" <<'EOF'
 #!/usr/bin/env bash
 printf 'pnpm %s | cwd=%s\n' "$*" "$(pwd -P)" >>"$STUB_LOG"
+EOF
+cat >"$STUB/pip" <<'EOF'
+#!/usr/bin/env bash
+printf 'pip %s | cwd=%s\n' "$*" "$(pwd -P)" >>"$STUB_LOG"
 EOF
 # gh stub: per branch (/ -> _), $GH_STUB_DIR/<key> holds the PR state and
 # $GH_STUB_DIR/<key>.oid its headRefOid. Set them with gh_set in the tests.
@@ -231,7 +235,30 @@ GWT_JSON_PARSER=python3 run "$APP" new.sh docs/cfg-py
 expect_rc 0 "new with worktree.json (python3 fallback)"
 check "python3 parser: .env.local copied, .env not" \
   sh -c "test -f '$TOP/.worktrees/app/docs-cfg-py/.env.local' && test ! -e '$TOP/.worktrees/app/docs-cfg-py/.env'"
+printf '{ "install": "pnpm install" }\n' >"$APP/.claude/worktree.json"
+for parser in jq python3; do
+  GWT_JSON_PARSER="$parser" run "$APP" new.sh "test/nocopy-$parser"
+  expect_rc 0 "config without 'copy' ($parser)"
+  check "  ...falls back to copying the git-ignored .env" \
+    test -f "$TOP/.worktrees/app/test-nocopy-$parser/.env"
+done
+printf '{ "copy": [] }\n' >"$APP/.claude/worktree.json"
+run "$APP" new.sh test/emptycopy
+check "config with \"copy\": [] copies nothing" test ! -e "$TOP/.worktrees/app/test-emptycopy/.env"
+printf '{ "install": "pip install -r requirements.txt (into .venv)" }\n' >"$APP/.claude/worktree.json"
+run "$APP" new.sh test/sentinel
+check "config install text equal to the venv label is run as a command" \
+  grep -qF "pip install -r requirements.txt (into .venv) | cwd=$TOP/.worktrees/app/test-sentinel" "$STUB_LOG"
+check "  ...not as the built-in venv flow" sh -c "! grep -q 'python3 -m venv' '$OUT'"
 rm "$APP/.claude/worktree.json"
+
+run "$APP" new.sh test/tip-unset
+check "push tip printed when push.autoSetupRemote is unset" \
+  out_has "Tip:      first push with 'git push -u origin test/tip-unset'"
+git config --global push.autoSetupRemote true
+run "$APP" new.sh test/tip-set
+check "push tip not printed when push.autoSetupRemote is true" sh -c "! grep -q 'Tip:' '$OUT'"
+git config --global --unset push.autoSetupRemote
 
 # ==================================================================================
 section "main repo is read-only"

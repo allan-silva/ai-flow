@@ -62,9 +62,12 @@ copy_one() {
 COPY_LIST=""
 if has_config; then
   info "Using config $(config_file)"
+fi
+if has_config && config_has copy; then
   COPY_LIST="$(config_get copy)"
 else
-  # No config: copy git-ignored .env* files (at any depth outside ignored dirs).
+  # No config, or no 'copy' key: copy git-ignored .env* files (at any depth
+  # outside ignored dirs). An explicit "copy": [] copies nothing.
   COPY_LIST="$(git -C "$MAIN_REPO" ls-files --others --ignored --exclude-standard --directory |
     while IFS= read -r f; do
       case "$f" in */) continue ;; esac
@@ -82,7 +85,11 @@ else
 fi
 
 # --- install dependencies -----------------------------------------------------
+# INSTALL_KIND: "cmd" runs $INSTALL as a command; "venv" installs
+# requirements.txt into a local .venv. Kept apart from INSTALL so a user
+# config value can never be mistaken for the built-in venv flow.
 INSTALL=""
+INSTALL_KIND="cmd"
 if has_config; then
   INSTALL="$(config_get install | head -n 1)"
 fi
@@ -93,14 +100,16 @@ if [ -z "$INSTALL" ]; then
   elif [ -f "$WT_DIR/package-lock.json" ]; then INSTALL="npm ci"
   elif [ -f "$WT_DIR/uv.lock" ]; then INSTALL="uv sync"
   elif [ -f "$WT_DIR/poetry.lock" ]; then INSTALL="poetry install"
-  elif [ -f "$WT_DIR/requirements.txt" ]; then INSTALL="pip install -r requirements.txt (.venv)"
+  elif [ -f "$WT_DIR/requirements.txt" ]; then
+    INSTALL="pip install -r requirements.txt (into .venv)"
+    INSTALL_KIND="venv"
   fi
 fi
 
 INSTALL_STATUS="skipped"
 if [ -z "$INSTALL" ]; then
   warn "no installer detected (no config 'install' and no known lockfile); skipping install"
-elif [ "$INSTALL" = "pip install -r requirements.txt (.venv)" ]; then
+elif [ "$INSTALL_KIND" = "venv" ]; then
   # requirements.txt: install into a local .venv, never into the system Python.
   if have python3; then
     info "Running: python3 -m venv .venv && .venv/bin/pip install -r requirements.txt"
