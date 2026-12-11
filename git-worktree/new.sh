@@ -12,6 +12,9 @@ set -euo pipefail
 resolve_context
 validate_branch_arg "$1"
 
+# The main repo is a read-only reference: only `git pull --ff-only` on base.
+refresh_main_repo
+
 # --- refuse to overwrite anything -------------------------------------------
 if [ -e "$WT_DIR" ]; then
   decision "folder already exists: $WT_DIR (nothing was changed)"
@@ -20,13 +23,10 @@ if ref_exists "refs/heads/$WT_BRANCH"; then
   decision "local branch '$WT_BRANCH' already exists (nothing was changed)"
 fi
 
-fetch_origin
-
 if ref_exists "refs/remotes/origin/$WT_BRANCH"; then
   decision "branch '$WT_BRANCH' already exists on origin (nothing was changed)"
 fi
 
-BASE="$(base_branch)"
 START="$(base_ref "$BASE")"
 
 # --- create the worktree (the main repo's checkout is never touched) --------

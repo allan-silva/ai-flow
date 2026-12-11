@@ -12,7 +12,10 @@ set -euo pipefail
 resolve_context
 require_worktree
 BRANCH="$(current_branch)"
-BASE="$(base_branch)"
+
+# The main repo is a read-only reference: only `git pull --ff-only` on base.
+# This also fetches origin.
+refresh_main_repo
 [ "$BRANCH" != "$BASE" ] || die "refusing to sync the base branch '$BASE'"
 
 if [ -d "$(git rev-parse --git-path rebase-merge)" ] ||
@@ -25,7 +28,6 @@ if is_dirty; then
   decision "working tree has uncommitted changes; commit or stash them before syncing"
 fi
 
-fetch_origin
 TARGET="$(base_ref "$BASE")"
 
 # Published = has an upstream, or the branch exists on origin.

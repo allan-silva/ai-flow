@@ -184,6 +184,38 @@ fetch_origin() {
   fi
 }
 
+# ------------------------------------------------- main repo (read-only) ----
+
+# refresh_main_repo: the main repo is a read-only reference. The only change
+# ever made to it is `git pull --ff-only` on the base branch. Exits 2 (never
+# fixes anything) when it has local changes to tracked files, is not on the
+# base branch, or cannot fast-forward. Without an 'origin' remote it only
+# checks and warns. Sets BASE.
+refresh_main_repo() {
+  local head
+  BASE="$(base_branch)"
+  head="$(git -C "$MAIN_REPO" symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
+  if [ "$head" != "$BASE" ]; then
+    decision "main repo $MAIN_REPO is on '${head:-detached HEAD}', not on the base branch '$BASE'. It must stay on '$BASE'; switch it back yourself. Nothing was changed."
+  fi
+  if [ -n "$(git -C "$MAIN_REPO" status --porcelain --untracked-files=no)" ]; then
+    git -C "$MAIN_REPO" status --short --untracked-files=no >&2
+    decision "main repo $MAIN_REPO has local changes. It is a read-only reference; move these changes elsewhere yourself. Nothing was changed."
+  fi
+  if ! has_origin; then
+    warn "no 'origin' remote; main repo not pulled, working from local branches only"
+    return 0
+  fi
+  info "Updating main repo ($BASE) with git pull --ff-only..."
+  git -C "$MAIN_REPO" fetch --quiet origin || die "git fetch origin failed"
+  if ref_exists "refs/remotes/origin/$BASE" &&
+    ! git -C "$MAIN_REPO" merge-base --is-ancestor HEAD "origin/$BASE"; then
+    decision "main repo '$BASE' has diverged from origin/$BASE (local commits not on origin) and cannot fast-forward. Fix it yourself. Nothing was changed."
+  fi
+  git -C "$MAIN_REPO" pull --quiet --ff-only origin "$BASE" ||
+    decision "git pull --ff-only failed in $MAIN_REPO. Fix it yourself. Nothing else was changed."
+}
+
 # --------------------------------------------------------- validation ----
 
 # validate_branch_arg <type>/<name>: sets WT_TYPE, WT_NAME, WT_BRANCH, WT_DIR.
