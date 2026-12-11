@@ -142,4 +142,10 @@ info ""
 info "Worktree: $WT_DIR"
 info "Branch:   $WT_BRANCH (from $START)"
 info "Install:  $INSTALL_STATUS${INSTALL:+ ($INSTALL)}"
-info "Next:     cd '$WT_DIR' && claude"
+# Claude Code loads project skills only from the launch directory, so the
+# root skills in <top>/.claude/skills need --add-dir (see README).
+if [ -d "$TOP/.claude/skills" ]; then
+  info "Next:     cd '$WT_DIR' && claude --add-dir '$TOP'"
+else
+  info "Next:     cd '$WT_DIR' && claude"
+fi

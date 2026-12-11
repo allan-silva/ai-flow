@@ -36,7 +36,7 @@ started in the top directory), ask which app to use and run the script from
 ## Exit codes
 
 - `0`: success. Summarize the output (for `new`: path, branch, install
-  result, and the `cd <folder> && claude` line). Report any `warning:` lines.
+  result, and the `Next:` line to copy, `cd <folder> && claude [--add-dir <top>]`). Report any `warning:` lines.
 - `1`: error. Show the `error:` line and stop. Do not retry with other flags.
 - `2`: a decision is needed. **Stop.** Explain the `decision needed:` message
   in plain words, then ask the user what to do. Do not fix it yourself.
@@ -81,9 +81,10 @@ started in the top directory), ask which app to use and run the script from
 - `copy`: files relative to the main repo, copied into new worktrees (never
   overwritten). Without a config, git-ignored `.env*` files are copied.
 - `install`: run in the new worktree. It is split on spaces and run without a
-  shell, so pipes, `&&` and quotes are not supported. Without it, the
+  shell, so pipes, `&&` and quotes are not supported. When it is empty or missing, the
   installer is detected from the lockfile: pnpm, bun, yarn, npm (`npm ci`),
   uv, poetry, or `requirements.txt` (into a local `.venv`).
 - `baseBranch`: used only when `origin/HEAD` is not set. Default: `main`.
+- Default values: `defaults/.claude/worktree.json` in this skill folder.
 - The file is read with `jq`, or with `python3` when `jq` is missing. If
   neither is installed and the file exists, the scripts stop with an error.
