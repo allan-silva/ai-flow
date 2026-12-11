@@ -1,0 +1,5 @@
+{
+  "copy": [".env", ".env.local"],
+  "install": "",
+  "baseBranch": "main"
+}
