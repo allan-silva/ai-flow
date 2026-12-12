@@ -4,7 +4,10 @@
 # - Only keys Claude Code knows (a custom key such as `scope` can keep the
 #   skill from being detected, issue #2); no disable-model-invocation.
 # - allowed-tools pre-approves the non-destructive scripts only: no bare
-#   `bash *` / `cd *`, nothing that matches remove.sh or `bash -c`.
+#   `bash *` / `cd *`, nothing that matches remove.sh or `bash -c`, flags to
+#   bash before the script, or another path ending in the same file name.
+#   ($(...), backticks, <(...), redirections and newlines are refused by
+#   Claude Code's own command parser, not by the rule: see the README.)
 #
 # Usage: bash tests/frontmatter.sh [path/to/SKILL.md]
 # Exit: 0 all checks passed, 1 otherwise.
@@ -96,6 +99,10 @@ for cmd in \
   "bash -c \"echo test\"" \
   "bash -c 'bash \"$D/list.sh\"'" \
   "bash /tmp/evil.sh" \
+  "bash \"/tmp/other/new.sh\" feat/x" \
+  "bash -x \"$D/list.sh\"" \
+  "bash -x \"$D/new.sh\" feat/x" \
+  "bash --rcfile /tmp/rc \"$D/sync.sh\"" \
   "cd /tmp" \
   "rm -rf /tmp/x"; do
   if rule="$(matched_by_any "$cmd")"; then

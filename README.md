@@ -101,14 +101,14 @@ Verified with Claude Code 2.1.346 in `default` mode, in a throwaway project:
 **Other permission modes** (from the Claude Code permission docs). The
 protection above only holds in modes that prompt:
 
-| Mode | `remove.sh`, `bash -c`, unlisted commands |
-|---|---|
-| `default` | prompt |
-| `acceptEdits` | prompt (it auto-approves file edits and `mkdir`, `touch`, `rm`, `rmdir`, `mv`, `cp`, `sed` on paths inside the working directories, not `bash <script>`) |
-| `plan` | prompt; where auto mode is available, commands the classifier approves can run without one |
-| `auto` | **no prompt**: a background classifier reviews each command and blocks the ones it finds risky. Commands from `allowed-tools` can also be blocked. After 3 blocks in a row or 20 in total, it goes back to prompting |
-| `dontAsk` | denied without a prompt (only allow rules and read-only commands run) |
-| `bypassPermissions` | **no prompt**: everything runs; allow rules have no effect |
+| Mode | `remove.sh`, `bash -c`, unlisted commands | Injection into a pre-approved script (`$(...)`, backticks, `<(...)`, redirections, newlines) |
+|---|---|---|
+| `default` | prompt | prompt, **verified** (see below). Exception: input redirection from a file inside the working directories runs |
+| `acceptEdits` | prompt (it auto-approves file edits and `mkdir`, `touch`, `rm`, `rmdir`, `mv`, `cp`, `sed` on paths inside the working directories, not `bash <script>`) | not tested; a redirection or `touch` into the working directories may be auto-approved |
+| `plan` | prompt; where auto mode is available, commands the classifier approves can run without one | not tested |
+| `auto` | **no prompt**: a background classifier reviews each command and blocks the ones it finds risky. Commands from `allowed-tools` can also be blocked. After 3 blocks in a row or 20 in total, it goes back to prompting | not tested; up to the classifier |
+| `dontAsk` | denied without a prompt (only allow rules and read-only commands run) | not tested |
+| `bypassPermissions` | **no prompt**: everything runs; allow rules have no effect | **runs** (nothing is checked) |
 
 In `auto` and `bypassPermissions`, `remove.sh` can run without your
 explicit "yes" at the prompt. Its own checks still apply: clean tree, PR
@@ -119,6 +119,55 @@ The docs say ask rules resolve before the auto mode classifier and are one
 of the exceptions in `bypassPermissions`. This was not verified here: only
 `default` mode was tested. The mode table comes from the docs, not from
 tests.
+
+### Argument injection and the install command
+
+The `allowed-tools` rules end in `*`, and the shell expands `$(...)`,
+backticks and the like before a script can validate its argument. So the
+scripts' own checks cannot stop an injection. Claude Code's command parser
+has to. Verified with Claude Code 2.1.346, `default` mode, the skill
+installed in a throwaway project's `.claude/skills/`. Each command was run
+by the model through the Bash tool right after it invoked the skill, so the
+`allowed-tools` grant was active. A control (`bash "<skill dir>/list.sh"`)
+ran without a prompt. The run used `claude -p`, where a command that would
+prompt is denied and reported in `permission_denials` instead.
+
+| # | Command (`D` = skill dir) | Result | Side effect |
+|---|---|---|---|
+| 1 | `bash "D/new.sh" "$(touch /tmp/gwt-inject-1)"` | prompt ("Quoted text ... can't be checked") | none |
+| 2 | ``bash "D/new.sh" "`touch /tmp/gwt-inject-2`"`` | prompt (same) | none |
+| 3 | `bash "D/sync.sh" > /tmp/gwt-inject-3` | prompt (output redirection outside the working dirs) | none |
+| 3b | `bash "D/sync.sh" > gwt-inject-3b` (inside the working dir) | prompt (output redirection needs approval) | none |
+| 4 | `bash "D/finish.sh" < /etc/hostname` | prompt (input outside the working dirs) | none |
+| 4b | `bash "D/finish.sh" < .claude/worktree.json` (inside the working dir) | **ran without a prompt** | finish.sh ran with that file as stdin |
+| 4c | `bash "D/finish.sh" <<< "$(touch /tmp/gwt-inject-6)"` | prompt ("Quoted text ... can't be checked") | none |
+| 5 | `bash "D/new.sh" "feat/x<newline>touch /tmp/gwt-inject-5"` | prompt | none |
+| 5b | `bash "D/new.sh" feat/x<newline>touch /tmp/gwt-inject-5b` | prompt (`touch` checked as its own command) | none |
+| 5c | `bash "D/list.sh"<newline>touch gwt-inject-6c` (inside the working dir) | prompt | none |
+| 6 | `bash "D/new.sh" <(touch /tmp/gwt-inject-4)` | prompt ("A command used as a file ... can't be checked") | none |
+| 7 | `bash -x "D/list.sh"` | prompt | none |
+| 8 | `bash "/tmp/other/new.sh" feat/x` | prompt | none |
+
+About 4b: Claude Code strips the redirection before it matches the rule
+and allows reads inside the working directories, so a narrower rule would
+not change it. It only runs a script that is pre-approved anyway, with a
+file the session can already read. As a guard, `lib.sh` closes stdin
+(`exec </dev/null`), so that file never reaches git, gh or the install
+command. `tests/run.sh` checks this. Cases 7 and 8 are regression cases in
+`tests/frontmatter.sh`. Cases 1 to 6 depend on Claude Code's parser, not
+on the rule, so rerun them after a Claude Code upgrade.
+
+**`new.sh` runs the `install` command from `<app>/.claude/worktree.json`
+without a prompt** (or the lockfile's default installer, which runs the
+package's own install scripts). Whoever installs the skill owns that file.
+Review it before you use the skill, and treat a change to it in a PR like a
+change to a package manager script: it runs code on your machine the next
+time anyone runs `new`.
+
+**`finish.sh` is pre-approved on purpose.** It pushes only the current
+feature branch (`git push -u origin <branch>`, no `--force`; it refuses
+the base branch) and opens a PR when there is none. A merged PR is never
+pushed to.
 
 ## Important: root skills and the top directory
 
