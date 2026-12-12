@@ -29,6 +29,7 @@ export GH_STUB_DIR="$T/gh"
 export STUB_LOG="$T/stub.log"
 mkdir -p "$STUB" "$GH_STUB_DIR"
 : >"$STUB_LOG"
+printf 'INJECTED-STDIN\n' >"$T/stdin.txt"
 
 cat >"$STUB/code" <<'EOF'
 #!/usr/bin/env bash
@@ -37,6 +38,7 @@ EOF
 cat >"$STUB/pnpm" <<'EOF'
 #!/usr/bin/env bash
 printf 'pnpm %s | cwd=%s\n' "$*" "$(pwd -P)" >>"$STUB_LOG"
+printf 'pnpm stdin=%s\n' "$(head -c 64 | tr -d '\n')" >>"$STUB_LOG"
 EOF
 cat >"$STUB/pip" <<'EOF'
 #!/usr/bin/env bash
@@ -96,7 +98,8 @@ run() {
   local dir="$1" script="$2"
   shift 2
   set +e
-  (cd "$dir" && bash "$SKILL_DIR/$script" "$@") >"$OUT" 2>&1
+  # stdin carries a marker: the scripts must never pass it on (lib.sh closes it).
+  (cd "$dir" && bash "$SKILL_DIR/$script" "$@") <"$T/stdin.txt" >"$OUT" 2>&1
   RC=$?
   set -e
 }
@@ -196,6 +199,8 @@ check ".env copied" test -f "$WT/.env"
 check ".env.local copied" test -f "$WT/.env.local"
 check "nested packages/api/.env copied" test -f "$WT/packages/api/.env"
 check "pnpm detected and run in the worktree" grep -q "pnpm install | cwd=$WT\$" "$STUB_LOG"
+check "install command gets no stdin (a redirection is not passed on)" \
+  sh -c "grep -q '^pnpm stdin=\$' '$STUB_LOG' && ! grep -q INJECTED-STDIN '$STUB_LOG'"
 check "editor opened on the worktree" grep -q "code $WT\$" "$STUB_LOG"
 check "prints the next command" out_has "cd '$WT' && claude\$"
 mkdir -p "$TOP/.claude/skills"

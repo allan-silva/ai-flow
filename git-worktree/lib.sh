@@ -15,6 +15,11 @@ GWT_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 
 GWT_TYPES="feat fix chore refactor docs test"
 
+# No script reads stdin. Close it, so a redirection that Claude Code lets
+# through without a prompt (e.g. `new.sh feat/x < <file in the working
+# directory>`) cannot feed answers to git, gh or the install command.
+exec </dev/null
+
 # Keep errexit inside $(...) on bash >= 4.4 (no-op on older bash).
 shopt -s inherit_errexit 2>/dev/null || true
 
