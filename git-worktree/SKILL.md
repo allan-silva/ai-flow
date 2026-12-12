@@ -1,13 +1,14 @@
 ---
 name: git-worktree
-description: Creates, lists, syncs, and finishes git worktrees per feature
-disable-model-invocation: true
-scope: root
+description: Creates, lists, syncs, and finishes git worktrees per feature (one branch <type>/<name> per worktree). Use when the user asks to create, list, sync or finish worktrees.
+allowed-tools: Bash(bash *) Bash(cd *)
 ---
 
 # git-worktree
 
-Invocation: `/git-worktree <action> [args]`. Arguments received: `$ARGUMENTS`
+Invocation: `/git-worktree <action> [args]`, or by the model when the user
+asks for one of the actions below in plain words (for example "create 3
+worktrees"). Arguments received: `$ARGUMENTS`
 
 All git logic lives in the scripts next to this file. Your job is only to
 pick the script, run it, interpret the exit code and present the output.
@@ -83,7 +84,8 @@ started in the top directory), ask which app to use and run the script from
   `eval`.
 - Never touch the base branch, and never change the main repo except for the
   `git pull --ff-only` the scripts already do.
-- Run nothing for this skill unless the user invoked `/git-worktree`.
+- Run nothing for this skill unless the user invoked `/git-worktree` or
+  explicitly asked for one of its actions. Never start one on your own.
 - The scripts are shortcuts. Every worktree is a normal git checkout, and
   plain git commands inside it work without this skill.
 

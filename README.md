@@ -7,8 +7,9 @@ an agent (running in this repo) to cherry-pick skills into place:
 
 The agent follows [CLAUDE.md](CLAUDE.md):
 
-- `scope: root` skills are copied to `<top>/.claude/skills/`
-- `scope: app` skills are copied to `<app>/.claude/skills/`
+- skills with `"scope": "root"` in `<skill>/ai-flow.json` are copied to
+  `<top>/.claude/skills/`
+- skills with `"scope": "app"` are copied to `<app>/.claude/skills/`
 - the default per-app config is created from `<skill>/defaults/` if missing
 
 Skills are copied, not symlinked, and nothing is overwritten without a diff
@@ -21,20 +22,28 @@ maintain.
 
 ## Adding a skill
 
-1. Create `<skill-name>/SKILL.md` with frontmatter:
+1. Create `<skill-name>/SKILL.md` with frontmatter that uses only keys
+   Claude Code knows:
    ```yaml
    ---
    name: <skill-name>
-   description: <one line>
-   disable-model-invocation: true   # if it should only run via /<skill-name>
-   scope: root | app
+   description: <one line: what it does and when to use it>
+   allowed-tools: Bash(bash *)        # optional
    ---
    ```
-2. Put the logic in scripts next to it. Reference them from SKILL.md as
+   Add `disable-model-invocation: true` only if the skill must run solely via
+   `/<skill-name>`: the model then cannot invoke it, even when asked.
+2. Create `<skill-name>/ai-flow.json` with this repository's metadata:
+   ```json
+   { "scope": "root" }
+   ```
+   `scope` is `root` or `app`. It stays out of the frontmatter, because a
+   custom key there can keep Claude Code from detecting the skill.
+3. Put the logic in scripts next to it. Reference them from SKILL.md as
    `${CLAUDE_SKILL_DIR}/script.sh`.
-3. Optional: `defaults/` with the per-app config (paths relative to the app
+4. Optional: `defaults/` with the per-app config (paths relative to the app
    root), and `tests/run.sh`.
-4. Run the tests and commit.
+5. Run the tests and commit.
 
 ## git-worktree: driving it from the main repo, or with plain git
 
@@ -78,7 +87,13 @@ cd ~/code/.worktrees/app_1/feat-login && claude --add-dir ~/code
 
 Other verified facts (Claude Code 2.1.345):
 
-- The extra `scope` frontmatter key is ignored without errors or warnings.
 - `disable-model-invocation: true` hides the skill from the model, which
-  will not invoke it on its own, while `/<skill-name>` still works.
+  will not invoke it on its own, while `/<skill-name>` still works. The Skill
+  tool refuses it ("cannot be used with Skill tool due to
+  disable-model-invocation"), so a request like "create 3 worktrees" fails.
+  git-worktree does not set it.
+
+Found later in a real project (issue #2): a skill whose frontmatter had the
+custom `scope` key was not detected. That is why `scope` now lives in
+`<skill>/ai-flow.json`.
 - `${CLAUDE_SKILL_DIR}` and `$ARGUMENTS` are substituted in SKILL.md.
