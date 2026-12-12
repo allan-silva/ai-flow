@@ -81,5 +81,9 @@ When asked to install skills X, Y, ... for app Z:
 - Keep the logic in scripts (bash, `set -euo pipefail`, macOS and Linux
   compatible). SKILL.md only orchestrates.
 - Scripts never use `--force`, `git reset --hard`, `rm -rf` or `eval`.
+- `allowed-tools` pre-approves only non-destructive scripts, by their
+  `${CLAUDE_SKILL_DIR}` path. Never `Bash(bash *)` or `Bash(cd *)`.
+  Destructive actions live in their own script, left out of `allowed-tools`,
+  so Claude Code prompts before they run.
 - Run the skill's tests before committing.
 - Write everything in English.
