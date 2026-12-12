@@ -176,15 +176,9 @@ section "static safety checks"
 # Ignores comment lines and messages that say "no --force".
 check "no --force, reset --hard, rm -rf or eval in scripts" \
   sh -c "! grep -hE -- '--force|reset --hard|rm -rf|(^|[^a-z_])eval ' '$SKILL_DIR'/*.sh | grep -vE '^[[:space:]]*#|no --force'"
-# Claude Code may not detect a skill whose frontmatter has unknown keys (issue #2).
-check "SKILL.md frontmatter uses only Claude Code keys" \
-  sh -c "! awk 'NR==1&&/^---\$/{f=1;next} f&&/^---\$/{exit} f' '$SKILL_DIR/SKILL.md' |
-    grep -E '^[A-Za-z_-]+:' | cut -d: -f1 |
-    grep -vxE 'name|description|allowed-tools|disallowed-tools|disable-model-invocation|user-invocable|argument-hint|arguments|context|agent|paths|model'"
-check "SKILL.md frontmatter has no disable-model-invocation" \
-  sh -c "! grep -q '^disable-model-invocation:' '$SKILL_DIR/SKILL.md'"
-check "ai-flow.json declares scope root" \
-  grep -qE '\"scope\"[[:space:]]*:[[:space:]]*\"root\"' "$SKILL_DIR/ai-flow.json"
+# Frontmatter keys and allowed-tools (issue #2, permission hardening).
+check "frontmatter and allowed-tools checks (tests/frontmatter.sh)" \
+  sh -c "bash '$SKILL_DIR/tests/frontmatter.sh' >'$T/frontmatter.log' 2>&1"
 
 # ==================================================================================
 section "new"
@@ -418,7 +412,7 @@ gh_set feat/done MERGED "$(git -C "$WT" rev-parse HEAD)"
 git -C "$REMOTE" branch -q -D feat/done
 run "$WT" finish.sh
 expect_rc 2 "finish with PR merged asks for confirmation"
-check "prints the removal command" out_has "finish.sh' --remove 'feat/done'"
+check "prints the removal command" out_has "remove.sh' 'feat/done'"
 check "worktree still kept" test -d "$WT"
 check "merged + deleted remote branch is NOT re-created" test -z "$(git -C "$REMOTE" branch --list feat/done)"
 
@@ -433,23 +427,23 @@ check "  ...lists the extra commit" out_has "commit after the merge"
 check "  ...nothing pushed" test -z "$(git -C "$REMOTE" branch --list feat/extra)"
 check "  ...no PR created" sh -c "! grep -q 'head=feat/extra' '$GH_STUB_DIR/create.log'"
 
-run "$WT" finish.sh --remove feat/done
-expect_rc 2 "--remove from inside the worktree is refused"
+run "$WT" remove.sh feat/done
+expect_rc 2 "remove.sh from inside the worktree is refused"
 check "  ...tells to return to the main repo" out_has "Return to the main repo"
 check "  ...worktree still kept" test -d "$WT"
 
 run "$APP" new.sh feat/open
 commit_in "$TOP/.worktrees/app/feat-open" o.txt "o" "open feature"
 gh_set feat/open OPEN "$(git -C "$TOP/.worktrees/app/feat-open" rev-parse HEAD)"
-run "$APP" finish.sh --remove feat/open
-expect_rc 2 "--remove refused when the PR is not merged"
+run "$APP" remove.sh feat/open
+expect_rc 2 "remove.sh refused when the PR is not merged"
 check "  ...worktree kept" test -d "$TOP/.worktrees/app/feat-open"
 
 # Item 2: a commit made after the merge must block the removal.
 commit_in "$WT" late.txt "late" "late commit after merge"
 LATE="$(git -C "$WT" rev-parse HEAD)"
-run "$APP" finish.sh --remove feat/done
-expect_rc 2 "--remove with a local commit after the PR head"
+run "$APP" remove.sh feat/done
+expect_rc 2 "remove.sh with a local commit after the PR head"
 check "  ...lists the unpushed commit" out_has "late commit after merge"
 check "  ...worktree kept" test -d "$WT"
 check "  ...branch kept, commit still reachable" \
@@ -463,8 +457,8 @@ printf 'db\n' >"$WT/local.db"
 printf 'local.db\n' >>"$WT/.gitignore"
 git -C "$WT" commit -q -am "ignore local.db"
 gh_set feat/done MERGED "$(git -C "$WT" rev-parse HEAD)"
-run "$APP" finish.sh --remove feat/done
-expect_rc 2 "--remove with an unexpected ignored file"
+run "$APP" remove.sh feat/done
+expect_rc 2 "remove.sh with an unexpected ignored file"
 check "  ...lists local.db" grep -q '^  local.db$' "$OUT"
 check "  ...does not list node_modules or .env" sh -c "! grep -Eq '^  (node_modules/|\.env)' '$OUT'"
 check "  ...worktree kept" test -f "$WT/local.db"
@@ -472,8 +466,8 @@ run "$WT" finish.sh
 expect_rc 2 "finish confirmation mentions the ignored file"
 check "  ...warning about --discard-ignored" out_has "unless --discard-ignored"
 
-run "$APP" finish.sh --remove feat/done --discard-ignored
-expect_rc 0 "--remove after merge with --discard-ignored, from the main repo"
+run "$APP" remove.sh feat/done --discard-ignored
+expect_rc 0 "remove.sh after merge with --discard-ignored, from the main repo"
 check "worktree folder removed" test ! -e "$WT"
 check "local branch deleted (with -D: not merged locally)" \
   sh -c "! git -C '$APP' show-ref --verify --quiet refs/heads/feat/done"
@@ -488,8 +482,8 @@ mkdir -p "$WT3/node_modules/pkg"
 printf 'x\n' >"$WT3/node_modules/pkg/index.js"
 gh_set feat/plain MERGED "$(git -C "$WT3" rev-parse HEAD)"
 check "  (fixture: worktree has .env and node_modules/)" sh -c "test -f '$WT3/.env' && test -d '$WT3/node_modules'"
-run "$APP" finish.sh --remove feat/plain
-expect_rc 0 "--remove with only node_modules/ and copied .env ignored"
+run "$APP" remove.sh feat/plain
+expect_rc 0 "remove.sh with only node_modules/ and copied .env ignored"
 check "  ...worktree removed" test ! -e "$WT3"
 
 # finish <type>/<name> from the main repo.
@@ -504,11 +498,20 @@ check "  ...PR created" grep -q "head=feat/root-fin" "$GH_STUB_DIR/create.log"
 gh_set feat/root-fin MERGED "$(git -C "$WT4" rev-parse HEAD)"
 run "$APP" finish.sh feat/root-fin
 expect_rc 2 "finish feat/root-fin after merge asks for confirmation"
-run "$APP" finish.sh --remove feat/root-fin
-expect_rc 0 "  ...then --remove from the main repo"
+run "$APP" remove.sh feat/root-fin
+expect_rc 0 "  ...then remove.sh from the main repo"
 check "  ...worktree removed" test ! -e "$WT4"
 run "$APP" finish.sh feat/nope
 expect_rc 1 "finish of an unknown branch"
+
+run "$APP" finish.sh --remove feat/root-fin
+expect_rc 1 "finish.sh --remove is no longer accepted"
+check "  ...usage error points to remove.sh" out_has "usage: finish.sh .*remove.sh <type>/<name>"
+run "$APP" remove.sh
+expect_rc 1 "remove.sh without arguments"
+check "  ...usage error" out_has "usage: remove.sh"
+run "$APP" remove.sh feat/x --force
+expect_rc 1 "remove.sh with an unknown option"
 
 run "$APP" new.sh chore/empty
 run "$TOP/.worktrees/app/chore-empty" finish.sh
