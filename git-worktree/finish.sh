@@ -9,72 +9,14 @@
 #      PR closed                           -> exit 2 (no push)
 #   4. no PR or PR open: git push -u origin <branch>, create the PR if
 #      needed, then exit 2 ("awaiting merge"). Nothing is removed.
-#
-# finish.sh --remove <type>/<name> [--discard-ignored]
-#   (from the main repo, after the user explicitly confirmed the removal)
-#   5. re-checks: clean tree, PR merged, HEAD == PR head, no unexpected
-#      git-ignored files (unless --discard-ignored); then git worktree remove
-#      (no --force), git branch -D <branch>, git worktree prune.
+#   Removal is a separate script, remove.sh, so that Claude Code always asks
+#   for permission before it runs.
 #
 # Exit: 0 ok, 1 error, 2 needs a decision.
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/lib.sh"
 
-usage() { die "usage: finish.sh [<type>/<name>]
-       finish.sh --remove <type>/<name> [--discard-ignored]   (from the main repo, after confirmation)"; }
-
-# ------------------------------------------------------------- removal ----
-
-remove_worktree() {
-  local branch="$1" discard_ignored="${2:-0}" path cwd state ignored
-  validate_branch_arg "$branch"
-  BASE="$(base_branch)"
-  [ "$WT_BRANCH" != "$BASE" ] || die "refusing to remove the base branch '$BASE'"
-
-  path="$(worktree_path_for_branch "$WT_BRANCH")"
-  [ -n "$path" ] || die "no worktree has branch '$WT_BRANCH' checked out"
-  [ "$path" != "$MAIN_REPO" ] || die "'$WT_BRANCH' is checked out in the main repo; refusing"
-  path="$(cd "$path" && pwd -P)"
-
-  cwd="$(pwd -P)"
-  case "$cwd/" in
-    "$path"/*)
-      decision "cannot remove the worktree this command runs in. Return to the main repo first:
-  cd '$MAIN_REPO' && bash '$GWT_SCRIPT_DIR/finish.sh' --remove '$WT_BRANCH'"
-      ;;
-  esac
-
-  if is_dirty "$path"; then
-    git -C "$path" status --short
-    decision "worktree $path has uncommitted changes; nothing was removed"
-  fi
-
-  have gh || die "gh is not available; cannot confirm the PR is merged"
-  state="$(cd "$MAIN_REPO" && pr_state "$WT_BRANCH")"
-  [ "$state" = "MERGED" ] ||
-    decision "PR for '$WT_BRANCH' is not merged (state: ${state:-no PR}); nothing was removed"
-
-  # Commits made after the merge would be lost by branch -D.
-  check_head_matches_pr "$path" "$WT_BRANCH" "$(cd "$MAIN_REPO" && pr_head_oid "$WT_BRANCH")"
-
-  # git worktree remove also deletes git-ignored files (local DBs, notes).
-  ignored="$(unexpected_ignored "$path")"
-  if [ -n "$ignored" ] && [ "$discard_ignored" != 1 ]; then
-    info "Git-ignored files that removal would delete:"
-    printf '%s\n' "$ignored" | sed 's/^/  /'
-    decision "worktree $path has git-ignored files besides node_modules/, .venv/ and the copied env files. Nothing was removed. Save them first, or, if the user confirms they can be deleted, re-run with --discard-ignored:
-  cd '$MAIN_REPO' && bash '$GWT_SCRIPT_DIR/finish.sh' --remove '$WT_BRANCH' --discard-ignored"
-  fi
-
-  git -C "$MAIN_REPO" worktree remove "$path" || die "git worktree remove failed"
-  info "Removed worktree $path"
-  # The PR is confirmed merged, but squash/rebase merges leave the branch
-  # "unmerged" for git, so -d would fail: -D is intended here.
-  git -C "$MAIN_REPO" branch -D "$WT_BRANCH" || die "could not delete branch '$WT_BRANCH'"
-  git -C "$MAIN_REPO" worktree prune
-  info "Deleted local branch $WT_BRANCH and pruned worktree metadata"
-  info "Done."
-}
+usage() { die "usage: finish.sh [<type>/<name>]   (to remove a merged worktree: remove.sh <type>/<name>)"; }
 
 # ------------------------------------------------------- publish + check ----
 
@@ -150,10 +92,10 @@ merged_decision() {
     info "Git-ignored files that removal would delete:"
     printf '%s\n' "$ignored" | sed 's/^/  /'
     note="
-WARNING: the worktree has the git-ignored files listed above (besides node_modules/, .venv/ and the copied env files); they would be deleted. --remove stops on them unless --discard-ignored is added, which needs its own confirmation."
+WARNING: the worktree has the git-ignored files listed above (besides node_modules/, .venv/ and the copied env files); they would be deleted. remove.sh stops on them unless --discard-ignored is added, which needs its own confirmation."
   fi
   decision "PR for '$branch' is MERGED and the local branch matches it (nothing was pushed). Removal needs explicit confirmation. After the user confirms, run from the main repo:
-  cd '$MAIN_REPO' && bash '$GWT_SCRIPT_DIR/finish.sh' --remove '$branch'
+  cd '$MAIN_REPO' && bash '$GWT_SCRIPT_DIR/remove.sh' '$branch'
 This removes $CUR_TOP (git worktree remove, no --force), deletes the local branch with -D and prunes.$note"
 }
 
@@ -164,12 +106,6 @@ case "$#:${1:-}" in
   0:) ;;
   1:-*) usage ;;
   1:*) enter_worktree "$1" ;;
-  2:--remove) remove_worktree "$2"; exit 0 ;;
-  3:--remove)
-    [ "$3" = "--discard-ignored" ] || usage
-    remove_worktree "$2" 1
-    exit 0
-    ;;
   *) usage ;;
 esac
 

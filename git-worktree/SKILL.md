@@ -26,6 +26,7 @@ the current directory unless stated otherwise:
 | `list` | `bash "${CLAUDE_SKILL_DIR}/list.sh"` | main repo or any worktree |
 | `sync [<type>/<name>]` | `bash "${CLAUDE_SKILL_DIR}/sync.sh" ["<type>/<name>"]` | main repo or any worktree |
 | `finish [<type>/<name>]` | `bash "${CLAUDE_SKILL_DIR}/finish.sh" ["<type>/<name>"]` | main repo or any worktree |
+| `remove <type>/<name>` | `bash "${CLAUDE_SKILL_DIR}/remove.sh" "<type>/<name>"` | main repo only, after the user confirmed |
 
 `sync` and `finish` act on the worktree of `<type>/<name>` when it is given,
 so everything can be driven from the main repo. Without it, they act on the
@@ -70,8 +71,12 @@ started in the top directory), ask which app to use and run the script from
     Only after a clear "yes", run the exact command the script printed. It
     changes to the main repo first, because a script cannot remove the
     directory it runs in:
-    `cd '<main repo>' && bash '<skill dir>/finish.sh' --remove '<type>/<name>'`.
-  - `--remove` stopped on git-ignored files: list them and ask whether they
+    `cd '<main repo>' && bash '<skill dir>/remove.sh' '<type>/<name>'`.
+    Claude Code asks for permission before it runs: that prompt is the
+    real confirmation, so never try to avoid it.
+- **remove**: same checks as above (clean tree, PR merged, local branch
+  equal to the PR head). Its exit-2 messages mean nothing was removed.
+  - It stopped on git-ignored files: list them and ask whether they
     can be deleted. Only after an explicit "yes" for those files, re-run the
     printed command with `--discard-ignored`.
   - After a removal, if this session was started inside the removed
