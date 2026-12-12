@@ -1,7 +1,11 @@
 ---
 name: git-worktree
 description: Creates, lists, syncs, and finishes git worktrees per feature (one branch <type>/<name> per worktree). Use when the user asks to create, list, sync or finish worktrees.
-allowed-tools: Bash(bash *) Bash(cd *)
+allowed-tools:
+  - Bash(bash "${CLAUDE_SKILL_DIR}/new.sh" *)
+  - Bash(bash "${CLAUDE_SKILL_DIR}/list.sh")
+  - Bash(bash "${CLAUDE_SKILL_DIR}/sync.sh" *)
+  - Bash(bash "${CLAUDE_SKILL_DIR}/finish.sh" *)
 ---
 
 # git-worktree
@@ -18,7 +22,11 @@ Do not run git commands that replace or extend what a script does.
 
 Take the first word of the arguments as the action. Run the script with
 `bash`, passing the remaining arguments as separate, quoted arguments, from
-the current directory unless stated otherwise:
+the current directory unless stated otherwise. Run the command exactly as
+written in the table, on its own: do not append `; echo $?`, pipes or other
+commands, and do not wrap it in `bash -c`. The Bash tool already reports the
+exit code. Only these exact forms are pre-approved, so anything else makes
+Claude Code ask for permission:
 
 | Action | Command | Where it may run |
 |---|---|---|
