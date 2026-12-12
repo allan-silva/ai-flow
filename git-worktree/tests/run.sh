@@ -176,6 +176,15 @@ section "static safety checks"
 # Ignores comment lines and messages that say "no --force".
 check "no --force, reset --hard, rm -rf or eval in scripts" \
   sh -c "! grep -hE -- '--force|reset --hard|rm -rf|(^|[^a-z_])eval ' '$SKILL_DIR'/*.sh | grep -vE '^[[:space:]]*#|no --force'"
+# Claude Code may not detect a skill whose frontmatter has unknown keys (issue #2).
+check "SKILL.md frontmatter uses only Claude Code keys" \
+  sh -c "! awk 'NR==1&&/^---\$/{f=1;next} f&&/^---\$/{exit} f' '$SKILL_DIR/SKILL.md' |
+    grep -E '^[A-Za-z_-]+:' | cut -d: -f1 |
+    grep -vxE 'name|description|allowed-tools|disallowed-tools|disable-model-invocation|user-invocable|argument-hint|arguments|context|agent|paths|model'"
+check "SKILL.md frontmatter has no disable-model-invocation" \
+  sh -c "! grep -q '^disable-model-invocation:' '$SKILL_DIR/SKILL.md'"
+check "ai-flow.json declares scope root" \
+  grep -qE '\"scope\"[[:space:]]*:[[:space:]]*\"root\"' "$SKILL_DIR/ai-flow.json"
 
 # ==================================================================================
 section "new"

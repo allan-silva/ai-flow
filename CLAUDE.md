@@ -17,9 +17,12 @@ There is no manual index. The skills are the folders that contain a `SKILL.md`.
 
 ## Skill folder conventions
 
-- `<skill>/SKILL.md`: the frontmatter has `name`, `description` and `scope`
-  (`root` or `app`), plus optional Claude Code keys such as
-  `disable-model-invocation`.
+- `<skill>/SKILL.md`: the frontmatter has only keys Claude Code knows
+  (`name`, `description`, and optional ones such as `allowed-tools`). Never put
+  custom keys such as `scope` there: a skill with unknown keys may not be
+  detected.
+- `<skill>/ai-flow.json`: this repository's metadata, e.g.
+  `{ "scope": "root" }`. `scope` is `root` or `app`.
 - `<skill>/defaults/` (optional): the skill's default per-app config. Paths
   are relative to the app root. For example,
   `git-worktree/defaults/.claude/worktree.json` installs as
@@ -31,13 +34,16 @@ There is no manual index. The skills are the folders that contain a `SKILL.md`.
 When asked to list the skills (or "what skills are there"):
 
 1. Find every `*/SKILL.md` one level below the repository root.
-2. Read only the YAML frontmatter of each one.
+2. Read the YAML frontmatter of each one (`name`, `description`) and the
+   `scope` from `<skill>/ai-flow.json`.
 3. Show a table:
 
 | name | scope | description |
 |---|---|---|
 
-Show a missing `scope` as `?` and flag it.
+Show a missing `scope` (or a missing `ai-flow.json`) as `?` and flag it.
+Also flag a `scope` key found in the SKILL.md frontmatter: it must move to
+`ai-flow.json`.
 
 ## Install (cherry-pick)
 
@@ -46,7 +52,7 @@ When asked to install skills X, Y, ... for app Z:
 1. **Ask for what is missing.** If the top directory or the target app were
    not given, ask for them. Do not guess. Check that `<top>/<Z>` exists and is a
    git repository. Check that each requested skill folder exists here.
-2. **Pick the destination from the `scope` frontmatter key**:
+2. **Pick the destination from `scope` in `<skill>/ai-flow.json`**:
    - `scope: root` → `<top>/.claude/skills/<skill>/`
    - `scope: app`  → `<top>/<Z>/.claude/skills/<skill>/`
    - missing or other value → stop and ask.
@@ -70,7 +76,8 @@ When asked to install skills X, Y, ... for app Z:
 
 ## Adding or changing a skill here
 
-- One folder per skill, with `SKILL.md` and its frontmatter, including `scope`.
+- One folder per skill, with `SKILL.md` (frontmatter with Claude Code keys
+  only) and `ai-flow.json` with the `scope`.
 - Keep the logic in scripts (bash, `set -euo pipefail`, macOS and Linux
   compatible). SKILL.md only orchestrates.
 - Scripts never use `--force`, `git reset --hard`, `rm -rf` or `eval`.
