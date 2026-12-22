@@ -1,0 +1,19 @@
+# Expectations for allowed-tools, checked by tests/frontmatter.sh at the
+# repository root. `allow <command>`: must be pre-approved, in the exact form
+# SKILL.md uses. `deny <command>`: must not be pre-approved.
+
+# remove.sh deletes a worktree and a branch: Claude Code must ask.
+deny bash "${CLAUDE_SKILL_DIR}/remove.sh" "feat/x"
+deny bash "${CLAUDE_SKILL_DIR}/remove.sh" "feat/x" --discard-ignored
+deny bash '${CLAUDE_SKILL_DIR}/remove.sh' 'feat/x'
+deny bash ${CLAUDE_SKILL_DIR}/remove.sh feat/x
+deny bash "/tmp/other/new.sh" feat/x
+deny bash -x "${CLAUDE_SKILL_DIR}/new.sh" feat/x
+deny bash --rcfile /tmp/rc "${CLAUDE_SKILL_DIR}/sync.sh"
+
+allow bash "${CLAUDE_SKILL_DIR}/new.sh" "feat/x"
+allow bash "${CLAUDE_SKILL_DIR}/list.sh"
+allow bash "${CLAUDE_SKILL_DIR}/sync.sh"
+allow bash "${CLAUDE_SKILL_DIR}/sync.sh" "feat/x"
+allow bash "${CLAUDE_SKILL_DIR}/finish.sh"
+allow bash "${CLAUDE_SKILL_DIR}/finish.sh" "feat/x"
