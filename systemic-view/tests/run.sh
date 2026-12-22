@@ -461,6 +461,8 @@ check "every script sources lib.sh" \
 check "every script uses set -euo pipefail" \
   sh -c "for f in refs show discover; do grep -q '^set -euo pipefail' '$SKILL_DIR/'\$f.sh || exit 1; done"
 check "lib.sh closes stdin" grep -q '^exec </dev/null' "$SKILL_DIR/lib.sh"
+check "SKILL.md re-invokes the skill in later turns (the grant is per turn)" \
+  grep -q 'invoke this skill again with the Skill tool' "$SKILL_DIR/SKILL.md"
 
 SHARED="$SKILL_DIR/../tests/frontmatter.sh"
 if [ -f "$SHARED" ]; then

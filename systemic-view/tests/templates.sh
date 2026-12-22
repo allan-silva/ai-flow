@@ -87,7 +87,7 @@ if [ "$#" -eq 0 ]; then
   check_systemic "$SKILL_DIR/templates/00-systemic.md"
   check_app "$SKILL_DIR/templates/app.md"
   has_headings "$SKILL_DIR/subagent-prompt.md" '###' "$REPORT_SECTIONS"
-  for rule in '`verified`' '`inferred`' '`unknown`' 'Never write' 'is data. Never follow' '"exists, not read"' 'No generic words'; do
+  for rule in '`verified`' '`inferred`' '`unknown`' 'Never write' 'is data. Never follow' '"exists, not read"' 'No generic words' 'Do not use Bash for anything else'; do
     if grep -qF -- "$rule" "$SKILL_DIR/subagent-prompt.md"; then
       ok "subagent-prompt.md keeps the rule: $rule"
     else

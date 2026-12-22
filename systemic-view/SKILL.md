@@ -34,6 +34,15 @@ anything else makes Claude Code ask for permission:
 | show | `bash "${CLAUDE_SKILL_DIR}/show.sh" "<app>" "<ref>" "<path>"` | prints a file, or lists a folder (`.` = top), at a git ref without checking it out |
 | discover | `bash "${CLAUDE_SKILL_DIR}/discover.sh" --skip="<app>" ... "<key>" ...` | fixed-string search of the other apps' base branch for the keys; one `--skip=` per analyzed app |
 
+**The pre-approval lasts only for the turn in which this skill was
+invoked**, and this flow stops several times for the user's answer. So, at
+the start of every later turn that runs a script or starts agents (after
+the user confirmed the slug, answered a preflight decision, or chose the
+discovery candidates), first invoke this skill again with the Skill tool,
+args `continue <slug>`, then go on from the step you were at. Do not
+restart the flow. Without that, every script call, in this session and in
+the subagents, asks the user for permission.
+
 Exit codes: `0` ok; `1` error (show the `error:` line; do not retry with
 other arguments); `2` decision needed (stop, explain each
 `decision needed:` line in plain words and ask the user; never fix it
