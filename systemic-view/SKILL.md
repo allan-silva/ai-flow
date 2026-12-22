@@ -4,6 +4,7 @@ description: Analyzes one change that affects several apps (read-only, one paral
 allowed-tools:
   - Bash(bash "${CLAUDE_SKILL_DIR}/refs.sh" *)
   - Bash(bash "${CLAUDE_SKILL_DIR}/show.sh" *)
+  - Bash(bash "${CLAUDE_SKILL_DIR}/discover.sh" *)
 ---
 
 # systemic-view
@@ -31,6 +32,7 @@ anything else makes Claude Code ask for permission:
 |---|---|---|
 | refs | `bash "${CLAUDE_SKILL_DIR}/refs.sh" "<app>" "<slug>"` | preflight: base branch, `git fetch`, ahead/behind of the main checkout, worktrees, branches, work in progress for the slug, whether the output folder exists |
 | show | `bash "${CLAUDE_SKILL_DIR}/show.sh" "<app>" "<ref>" "<path>"` | prints a file, or lists a folder (`.` = top), at a git ref without checking it out |
+| discover | `bash "${CLAUDE_SKILL_DIR}/discover.sh" --skip="<app>" ... "<key>" ...` | fixed-string search of the other apps' base branch for the keys; one `--skip=` per analyzed app |
 
 Exit codes: `0` ok; `1` error (show the `error:` line; do not retry with
 other arguments); `2` decision needed (stop, explain each

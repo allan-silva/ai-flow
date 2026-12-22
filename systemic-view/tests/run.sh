@@ -5,7 +5,11 @@
 # apps cloned from bare "origin" remotes:
 #   api     a worktree .worktrees/api/feat-orders-v2 (branch feat/orders-v2)
 #   web     a branch feat/old-idea with no worktree, a binary and a big file
-#   worker  its origin is one commit ahead (the main checkout is behind)
+#   worker  its origin is one commit ahead (the main checkout is behind);
+#           no reference to the change
+#   shop    unlisted, calls the endpoint "/v2/orders" in code (plus hits in
+#           vendor/, a lockfile, a binary file, a test and a long line)
+#   billing unlisted, mentions "/v2/orders" only in its CHANGELOG
 # plus a folder that is not a git repository. Your global git config is not
 # used. Then checks refs.sh, show.sh, that no script changes any repository,
 # the shared frontmatter check, and the document templates.
@@ -125,13 +129,36 @@ git -C "$T/worker-other" push -q origin main
 # before/after comparison below covers every ref.
 git -C "$ROOT/worker" fetch -q origin
 
+# shop: references the endpoint in code; noise that must be excluded.
+new_app shop
+S="$ROOT/shop"
+mkdir -p "$S/src" "$S/vendor/lib" "$S/test" "$S/dist"
+printf 'const url = "/v2/orders";\nexport const apixv2 = 1;\n' >"$S/src/client.ts"
+printf 'it("calls /v2/orders", () => {});\n' >"$S/test/client.test.ts"
+printf 'fetch("/v2/orders")\n' >"$S/vendor/lib/copy.js"
+printf 'fetch("/v2/orders")\n' >"$S/dist/bundle.js"
+printf '{ "resolved": "/v2/orders" }\n' >"$S/package-lock.json"
+printf 'BIN\000/v2/orders\000\n' >"$S/blob.bin"
+awk 'BEGIN { s = "const longLine = \"/v2/orders"; for (i = 0; i < 40; i++) s = s "-padding"; print s "\";" }' >"$S/src/long.ts"
+printf 'export const names = 1;\nconst price = "$9.99 each";\nconst q = "it'"'"'s quoted";\n' >"$S/src/misc.ts"
+git -C "$S" add -A
+git -C "$S" commit -q -m "shop client"
+git -C "$S" push -q origin main
+
+# billing: mentions the endpoint only in a changelog.
+new_app billing
+printf '# Changelog\n\n- 1.2.0: stopped calling /v2/orders\n' >"$ROOT/billing/CHANGELOG.md"
+git -C "$ROOT/billing" add -A
+git -C "$ROOT/billing" commit -q -m "changelog"
+git -C "$ROOT/billing" push -q origin main
+
 mkdir -p "$ROOT/notgit"
 printf 'x\n' >"$ROOT/notgit/file.txt"
 
 # snapshot <file>: status, refs, HEAD and worktrees of every repository.
 snapshot() {
   local app
-  for app in api web worker; do
+  for app in api web worker shop billing; do
     printf '== %s\n' "$app"
     git -C "$ROOT/$app" symbolic-ref -q HEAD || true
     git -C "$ROOT/$app" rev-parse HEAD
@@ -301,6 +328,81 @@ run show.sh nope main README.md
 expect_rc 1 "show.sh on a nonexistent app"
 
 # ==================================================================================
+section "discover.sh"
+
+run discover.sh --skip=api --skip=web "/v2/orders"
+expect_rc 0 "discover.sh over the unlisted apps"
+check "  ...listed apps skipped as already analyzed" \
+  sh -c "grep -q '^    api: already analyzed' '$OUT' && grep -q '^    web: already analyzed' '$OUT'"
+check "  ...non-git folder skipped" out_has "^    notgit: not a git repository"
+check "  ...hidden folders skipped" out_has "^    .worktrees: worktrees folder"
+check "  ...scanned apps listed" out_has "scanned (3): billing shop worker"
+check "  ...base ref and SHA per app" grep -qE "^== shop   base: main @ [0-9a-f]{40} \(local branch\)$" "$OUT"
+check "  ...shop: hits in code (likely)" \
+  sh -c "sed -n '/^== shop/,/^== /p' '$OUT' | grep -q 'src/client.ts:1: const url = \"/v2/orders\";   \[code\]'"
+check "  ...shop: kinds summary" sh -c "sed -n '/^== shop/,/^== /p' '$OUT' | grep -q 'hits: 3   (code 2, test 1)'"
+check "  ...billing: only a changelog hit (noise)" \
+  sh -c "sed -n '/^== billing/,/^== /p' '$OUT' | grep -q 'hits: 1   (docs 1)' && sed -n '/^== billing/,/^== /p' '$OUT' | grep -q 'CHANGELOG.md:3: .*\[docs\]'"
+check "  ...worker: no hits (absent)" out_has "with no hits: worker"
+check "  ...vendor/ excluded" out_lacks "vendor/"
+check "  ...dist/ excluded" out_lacks "dist/"
+check "  ...lockfile excluded" out_lacks "package-lock.json"
+check "  ...binary file skipped" out_lacks "blob.bin"
+check "  ...long sample line cut to 160 characters" \
+  sh -c "grep 'src/long.ts' '$OUT' | grep -q -- '-pad\.\.\.   \[code\]' && [ \"\$(grep 'src/long.ts' '$OUT' | wc -c)\" -lt 220 ]"
+check "  ...limits stated" out_has "No hits is not proof of not affected"
+cp "$OUT" "$T/discover-1.txt"
+run discover.sh --skip=api --skip=web "/v2/orders"
+check "  ...same output on a second run" diff "$T/discover-1.txt" "$OUT"
+
+run discover.sh --skip=api --skip=web "api.v2"
+expect_rc 0 "discover.sh with a regex-looking key"
+check "  ...'api.v2' does not match 'apixv2'" out_has "with no hits: billing shop worker"
+run discover.sh --skip=api --skip=web 'names*'
+check "  ...'*' is literal" out_has "with no hits: billing shop worker"
+run discover.sh --skip=api --skip=web '$9.99 each' "it's quoted"
+expect_rc 0 "discover.sh with \$, quotes and spaces in keys"
+check "  ...found literally" sh -c "grep -q 'misc.ts:2:' '$OUT' && grep -q 'misc.ts:3:' '$OUT'"
+run discover.sh --skip=api --skip=web '$(touch /tmp/sv-discover-injected)' '`touch /tmp/sv-discover-injected`'
+expect_rc 0 "discover.sh with command substitution text as keys"
+check "  ...searched as data, nothing ran" test ! -e /tmp/sv-discover-injected
+
+run discover.sh --skip=api --skip=web "export const name"
+expect_rc 0 "discover.sh with a key found everywhere"
+check "  ...flagged generic" out_has 'apps with hits: 3   generic: hits in 3 of 3 apps'
+run discover.sh --skip=api --skip=web "/v2/orders" "export const name"
+check "  ...only the generic key is flagged" out_has '"/v2/orders"   apps with hits: 2$'
+
+run discover.sh "abc"
+expect_rc 1 "discover.sh refuses a key under 4 characters"
+run discover.sh "$(awk 'BEGIN { for (i = 0; i < 201; i++) printf "x" }')"
+expect_rc 1 "discover.sh refuses a key over 200 characters"
+run discover.sh "$(printf 'two\nlines')"
+expect_rc 1 "discover.sh refuses a multi-line key"
+run discover.sh "--output=x"
+expect_rc 1 "discover.sh refuses --output=x as a key"
+run discover.sh -e "/v2/orders"
+expect_rc 1 "discover.sh refuses -e as a key"
+run discover.sh "12345"
+expect_rc 1 "discover.sh refuses a key of only digits"
+run discover.sh "Status"
+expect_rc 1 "discover.sh refuses a common word"
+run discover.sh k001 k002 k003 k004 k005 k006 k007 k008 k009 k010 k011 k012 k013 k014 k015 k016
+expect_rc 1 "discover.sh refuses more than 15 keys"
+run discover.sh
+expect_rc 1 "discover.sh without keys"
+run discover.sh --skip=../x "/v2/orders"
+expect_rc 1 "discover.sh refuses a bad --skip name"
+
+SYSTEMIC_DISCOVER_MAX_LINES=12
+export SYSTEMIC_DISCOVER_MAX_LINES
+run discover.sh "/v2/orders"
+expect_rc 2 "discover.sh cuts the total output"
+check "  ...cut message" out_has "output cut at 12 of"
+check "  ...12 lines before the message" sh -c "[ \"\$(grep -vc '^decision needed' '$OUT')\" -eq 12 ]"
+unset SYSTEMIC_DISCOVER_MAX_LINES
+
+# ==================================================================================
 section "install layout and stdin"
 
 # Without SYSTEMIC_APP_ROOT the app root comes from the install path
@@ -332,6 +434,7 @@ chmod +x "$T/stub/git"
 : >"$T/git-stdin.log"
 PATH="$T/stub:$PATH" run refs.sh api orders-v2
 PATH="$T/stub:$PATH" run show.sh api main src/index.ts
+PATH="$T/stub:$PATH" run discover.sh "/v2/orders"
 check "git was called through the wrapper" grep -q '^stdin=' "$T/git-stdin.log"
 check "stdin is closed before git runs (lib.sh: exec </dev/null)" \
   sh -c "! grep -q INJECTED-STDIN '$T/git-stdin.log'"
@@ -354,9 +457,9 @@ check "no --force, reset --hard, rm -rf or eval in scripts" \
 check "no checkout, worktree add, pull, merge, commit, push in scripts" \
   sh -c "! grep -hE 'git( -C \"[^\"]*\")? (checkout|worktree add|pull|merge|commit|push|reset|stash|switch|restore|rm|mv|tag|update-ref|config|gc)( |\$)' '$SKILL_DIR'/*.sh | grep -vE '^[[:space:]]*#'"
 check "every script sources lib.sh" \
-  sh -c "grep -q 'lib.sh\"\$' '$SKILL_DIR/refs.sh' && grep -q 'lib.sh\"\$' '$SKILL_DIR/show.sh'"
+  sh -c "for f in refs show discover; do grep -q 'lib.sh\"\$' '$SKILL_DIR/'\$f.sh || exit 1; done"
 check "every script uses set -euo pipefail" \
-  sh -c "grep -q '^set -euo pipefail' '$SKILL_DIR/refs.sh' && grep -q '^set -euo pipefail' '$SKILL_DIR/show.sh'"
+  sh -c "for f in refs show discover; do grep -q '^set -euo pipefail' '$SKILL_DIR/'\$f.sh || exit 1; done"
 check "lib.sh closes stdin" grep -q '^exec </dev/null' "$SKILL_DIR/lib.sh"
 
 SHARED="$SKILL_DIR/../tests/frontmatter.sh"

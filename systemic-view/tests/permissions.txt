@@ -13,3 +13,10 @@ deny bash "/tmp/other/show.sh" api main x
 deny cd /tmp/root && bash "${CLAUDE_SKILL_DIR}/refs.sh" api
 deny git -C /tmp/root/api checkout main
 deny git -C /tmp/root/api pull --ff-only
+
+allow bash "${CLAUDE_SKILL_DIR}/discover.sh" --skip="api" "/v2/orders"
+allow bash "${CLAUDE_SKILL_DIR}/discover.sh" "/v2/orders" "OrderCreated"
+deny BASH_ENV=/tmp/x bash "${CLAUDE_SKILL_DIR}/discover.sh" "/v2/orders"
+deny bash -x "${CLAUDE_SKILL_DIR}/discover.sh" "/v2/orders"
+deny bash "/tmp/other/discover.sh" "/v2/orders"
+deny git -C /tmp/root/shop grep -e x
