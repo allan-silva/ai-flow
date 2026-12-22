@@ -359,6 +359,11 @@ check "  ...binary file skipped" out_lacks "blob.bin"
 check "  ...long sample line cut to 160 characters" \
   sh -c "grep 'src/long.ts' '$OUT' | grep -q -- '-pad\.\.\.   \[code\]' && [ \"\$(grep 'src/long.ts' '$OUT' | wc -c)\" -lt 220 ]"
 check "  ...limits stated" out_has "No hits is not proof of not affected"
+check "  ...freshness of an up-to-date app" \
+  out_has "^  freshness: behind 0, ahead 0 of origin/main (last fetch, not refreshed now)$"
+check "  ...freshness of an app whose local base is behind origin" \
+  sh -c "sed -n '/^== worker/,/^== /p' '$OUT' | grep -q '^  freshness: behind 1, ahead 0 of origin/main (last fetch, not refreshed now)$'"
+check "  ...stale apps in the summary" out_has "^  stale (local base behind origin): worker   "
 cp "$OUT" "$T/discover-1.txt"
 run discover.sh --skip=api --skip=web "/v2/orders"
 check "  ...same output on a second run" diff "$T/discover-1.txt" "$OUT"

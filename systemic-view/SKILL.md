@@ -123,7 +123,11 @@ a subagent without a prompt, a branch with no worktree is reported as
      unrelated uses of the same string.
 5. Show the user a short table (app, class, reason, key + sample
    `path:line`), say which apps were scanned and skipped, and ask which
-   candidates to include. **The default is none.** Never include an app
+   candidates to include. List the apps from the `stale (local base behind
+   origin)` summary line (and each `freshness: behind N` line) as stale:
+   their hits, or their "no hits", may be outdated. Tell the user they can
+   update those checkouts themselves and ask for discovery again; the skill
+   never pulls or fetches for them. **The default is none.** Never include an app
    without the user's answer, and run nothing on a candidate before it.
 
 ### 5. Wave 2: agents for the confirmed candidates

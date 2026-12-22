@@ -20,7 +20,10 @@
 # are printed but its content never is ("[content hidden: credential file]").
 #
 # Base ref per app: the local base branch (the main checkout's), else
-# origin/<base>. The commit SHA searched is printed. Never fetches.
+# origin/<base>. The commit SHA searched is printed, then the freshness of
+# the local base against refs/remotes/origin/<base> as of the last fetch
+# (`behind N, ahead M`); apps behind are listed as stale in the summary.
+# Never fetches: the user updates those checkouts.
 #
 # Keys (exit 1 on violation): 1 to 15 per call; 4 to 200 characters; no
 # control characters (newline, tab, NUL); not starting with '-'; not only
@@ -164,6 +167,7 @@ emit() { REPORT="$REPORT$1
 "; }
 
 ZERO=""
+STALE=""
 APPS_WITH_HITS=() # per key index: number of apps with hits
 for key in "${KEYS[@]}"; do
   APPS_WITH_HITS+=(0)
@@ -188,6 +192,19 @@ for app in ${SCANNED[@]+"${SCANNED[@]}"}; do
     *) SHA="$(git -C "$APP_DIR" rev-parse --verify --quiet "refs/heads/$REF^{commit}")" ;;
   esac
   emit "== $app   base: $REF @ $SHA ($REF_NOTE)"
+  # Freshness against the last fetch only: this script never fetches.
+  if [ "$REF" = "origin/$BASE" ]; then
+    emit "  freshness: searched origin/$BASE itself (last fetch, not refreshed now)"
+  elif ref_exists "refs/remotes/origin/$BASE"; then
+    # Output: "<ahead> <behind>" for local...origin.
+    counts="$(git -C "$APP_DIR" rev-list --left-right --count "refs/heads/$BASE...refs/remotes/origin/$BASE")"
+    ahead="${counts%%[[:space:]]*}"
+    behind="${counts##*[[:space:]]}"
+    emit "  freshness: behind $behind, ahead $ahead of origin/$BASE (last fetch, not refreshed now)"
+    [ "$behind" -eq 0 ] || STALE="$STALE $app"
+  else
+    emit "  freshness: no origin/$BASE ref"
+  fi
   app_hits=0
   k_i=0
   for key in "${KEYS[@]}"; do
@@ -236,7 +253,12 @@ for key in "${KEYS[@]}"; do
 done
 SUMMARY="Summary:
   scanned ($N_SCANNED): ${SCANNED[*]:-(none)}
-  with no hits:${ZERO:- (none)}
+  with no hits:${ZERO:- (none)}"
+if [ -n "$STALE" ]; then
+  SUMMARY="$SUMMARY
+  stale (local base behind origin):$STALE   (their hits, or no hits, may be outdated)"
+fi
+SUMMARY="$SUMMARY
   skipped:"
 if [ -n "$SKIPPED" ]; then
   SUMMARY="$SUMMARY
