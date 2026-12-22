@@ -91,7 +91,9 @@ the sources come from that app's `refs.sh` output; in wave 1,
 everything below its `---` line as the prompt. Do not shorten the rules.
 
 What an agent may read: the app's main checkout and its worktrees (Read,
-Grep, Glob), and any branch with `show.sh`. If `show.sh` cannot run inside
+plus the plain read-only `grep -rn -F`, `find -type f` and `ls -la` forms
+the template lists; Claude Code runs those inside the working directories
+without a prompt), and any branch with `show.sh`. No git command. If `show.sh` cannot run inside
 a subagent without a prompt, a branch with no worktree is reported as
 "exists, not read".
 
