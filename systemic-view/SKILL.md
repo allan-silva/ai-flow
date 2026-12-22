@@ -93,7 +93,11 @@ everything below its `---` line as the prompt. Do not shorten the rules.
 What an agent may read: the app's main checkout and its worktrees (Read,
 plus the plain read-only `grep -rn -F`, `find -type f` and `ls -la` forms
 the template lists; Claude Code runs those inside the working directories
-without a prompt), and any branch with `show.sh`. No git command. If `show.sh` cannot run inside
+without a prompt), and any branch with `show.sh`. No git command. The
+`grep` and `find` forms exclude credential files (`.env*`, `*.pem`,
+`*.key`, `*.p12`, `id_rsa*`, `credentials*`) and `node_modules`: keep those
+flags when filling the template, because the main checkout and the
+worktrees hold git-ignored `.env` files with real credentials. If `show.sh` cannot run inside
 a subagent without a prompt, a branch with no worktree is reported as
 "exists, not read".
 
@@ -113,7 +117,8 @@ a subagent without a prompt, a branch with no worktree is reported as
    - `likely`: hits in `code` or `config` that use the key the way the
      change does (e.g. calls the endpoint, subscribes to the topic);
    - `possible`: hits only in tests, or code where the use is unclear, or
-     only keys flagged `generic`;
+     only keys flagged `generic`, or only in `secret` files (credential
+     files; the script hides their content, never ask for it);
    - `noise`: hits only in `docs` (incl. changelogs), comments, or
      unrelated uses of the same string.
 5. Show the user a short table (app, class, reason, key + sample
@@ -148,6 +153,9 @@ reports:
 - Never state anything about an app that was not analyzed, including the
   candidates the user declined. Mark every statement that is not backed by
   an agent's `verified` evidence as `inferred` or `unknown`.
+- Never carry a credential value from a report into the synthesis (API
+  keys, tokens, passwords, connection strings with a password, private
+  keys, cookies). Keep only `file:line` and "contains a credential".
 
 ### 7. Documents
 
@@ -163,6 +171,12 @@ Write, with the Write tool (Claude Code asks; do not try to avoid that):
   `${CLAUDE_SKILL_DIR}/templates/app.md`, at most about 150 lines. Fill
   "How this app was included": listed by the user, or found by discovery
   (key + `path:line`) and confirmed by the user.
+
+Before each Write, check the content once more for credential values (as
+listed in step 6, and anything that looks like one, e.g. a long random
+string assigned to a `*_KEY`, `*_TOKEN`, `*_SECRET` or `PASSWORD` name) and
+replace each with `[redacted]`. The documents are handed to other sessions
+and may be shared; credential values never appear in them.
 
 Each `app-<name>.md` is **self-contained**: an agent working in that app's
 worktree gets only this file. Copy into it the contracts that touch the app

@@ -13,7 +13,11 @@
 # Binary files are skipped (-I). Excluded by pathspec: lockfiles, *.min.*,
 # source maps, dist/, build/, vendor/, node_modules/, snapshot folders and
 # files, and generated protobuf code. Tests and docs are kept, and each hit
-# says what kind of file it is: code, test, docs (incl. changelogs), config.
+# says what kind of file it is: code, config, secret, test, docs (incl.
+# changelogs). `secret` is a credential-like file (.env*, *.pem, *.key,
+# *.p12, *.pfx, id_rsa* and other ssh keys, credentials*, *secret*): a
+# tracked one is a mistake in that repo, so its path, line and hit count
+# are printed but its content never is ("[content hidden: credential file]").
 #
 # Base ref per app: the local base branch (the main checkout's), else
 # origin/<base>. The commit SHA searched is printed. Never fetches.
@@ -139,11 +143,17 @@ BEGIN { FS = "\t"; OFS = "\t" }
   content = $0; sub(/^[^\t]*\t[^\t]*\t/, "", content)
   p = tolower(path); n = split(p, parts, "/"); base = parts[n]
   kind = "code"; prio = 1
-  if (base ~ /^(changelog|changes|history|news|releases?)([._-]|$)/ || p ~ /(^|\/)docs?\// ||
-      base ~ /\.(md|mdx|rst|adoc|txt)$/) { kind = "docs"; prio = 4 }
+  # Credential files first: their content is dropped here, so it never
+  # reaches the sort, the samples or the output.
+  if (base ~ /^\.env/ || base ~ /\.(pem|key|p12|pfx)$/ || base ~ /^id_(rsa|dsa|ecdsa|ed25519)/ ||
+      base ~ /^credentials/ || base ~ /secret/) {
+    kind = "secret"; prio = 3; content = "[content hidden: credential file]"
+  }
+  else if (base ~ /^(changelog|changes|history|news|releases?)([._-]|$)/ || p ~ /(^|\/)docs?\// ||
+      base ~ /\.(md|mdx|rst|adoc|txt)$/) { kind = "docs"; prio = 5 }
   else if (p ~ /(^|\/)(tests?|__tests__|specs?|e2e|fixtures?)\// || base ~ /([._-]test|[._-]spec)\.[a-z0-9]+$/ ||
-      base ~ /^test_.*\.py$/ || base ~ /test\.(java|kt|scala|cs)$/) { kind = "test"; prio = 3 }
-  else if (base ~ /\.(json|ya?ml|toml|ini|cfg|conf|properties|env|xml)$/ || base ~ /^\.env/ ||
+      base ~ /^test_.*\.py$/ || base ~ /test\.(java|kt|scala|cs)$/) { kind = "test"; prio = 4 }
+  else if (base ~ /\.(json|ya?ml|toml|ini|cfg|conf|properties|xml)$/ ||
       base ~ /^(dockerfile|docker-compose.*|makefile)$/ || p ~ /(^|\/)\.github\//) { kind = "config"; prio = 2 }
   print prio, kind, path, line, content
 }'
@@ -189,8 +199,8 @@ for app in ${SCANNED[@]+"${SCANNED[@]}"}; do
     if [ -n "$rows" ]; then
       count="$(printf '%s\n' "$rows" | wc -l | tr -d ' ')"
       kinds="$(printf '%s\n' "$rows" | awk -F '\t' '{ c[$2]++ } END {
-        s = ""; split("code config test docs", order, " ")
-        for (i = 1; i <= 4; i++) if (c[order[i]]) s = s (s == "" ? "" : ", ") order[i] " " c[order[i]]
+        s = ""; split("code config secret test docs", order, " ")
+        for (i = 1; i <= 5; i++) if (c[order[i]]) s = s (s == "" ? "" : ", ") order[i] " " c[order[i]]
         print s }')"
       emit "  key \"$key\"   hits: $count   ($kinds)"
       emit "$(printf '%s\n' "$rows" | head -n "$MAX_SAMPLES" | awk -F '\t' -v max="$MAX_LINE" '{

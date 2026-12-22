@@ -3,6 +3,8 @@
 Slug: `{{slug}}` · Date: {{date}} · App root: `{{app_root}}`
 
 Statements carry `verified` (with evidence), `inferred` or `unknown`.
+Credential values (keys, tokens, passwords, private keys) never appear in
+this document: only `file:line` and "contains a credential".
 
 ## Change summary
 

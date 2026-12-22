@@ -140,6 +140,10 @@ printf 'fetch("/v2/orders")\n' >"$S/dist/bundle.js"
 printf '{ "resolved": "/v2/orders" }\n' >"$S/package-lock.json"
 printf 'BIN\000/v2/orders\000\n' >"$S/blob.bin"
 awk 'BEGIN { s = "const longLine = \"/v2/orders"; for (i = 0; i < 40; i++) s = s "-padding"; print s "\";" }' >"$S/src/long.ts"
+# Credential files tracked by mistake, with a fake secret next to the key.
+printf 'ORDERS_API_KEY=FAKE_SECRET_VALUE_123  # /v2/orders\n' >"$S/.env"
+mkdir -p "$S/deploy"
+printf -- '-----BEGIN PRIVATE KEY----- FAKE_SECRET_VALUE_123 /v2/orders\n' >"$S/deploy/client.pem"
 printf 'export const names = 1;\nconst price = "$9.99 each";\nconst q = "it'"'"'s quoted";\n' >"$S/src/misc.ts"
 git -C "$S" add -A
 git -C "$S" commit -q -m "shop client"
@@ -340,7 +344,11 @@ check "  ...scanned apps listed" out_has "scanned (3): billing shop worker"
 check "  ...base ref and SHA per app" grep -qE "^== shop   base: main @ [0-9a-f]{40} \(local branch\)$" "$OUT"
 check "  ...shop: hits in code (likely)" \
   sh -c "sed -n '/^== shop/,/^== /p' '$OUT' | grep -q 'src/client.ts:1: const url = \"/v2/orders\";   \[code\]'"
-check "  ...shop: kinds summary" sh -c "sed -n '/^== shop/,/^== /p' '$OUT' | grep -q 'hits: 3   (code 2, test 1)'"
+check "  ...shop: kinds summary" sh -c "sed -n '/^== shop/,/^== /p' '$OUT' | grep -q 'hits: 5   (code 2, secret 2, test 1)'"
+check "  ...credential files: never their content" out_lacks "FAKE_SECRET_VALUE_123"
+check "  ...credential file: path, line and marker" \
+  out_has "^    .env:1: \[content hidden: credential file\]   \[secret\]$"
+check "  ...normal code hit still shows its content" out_has 'src/client.ts:1: const url = "/v2/orders";'
 check "  ...billing: only a changelog hit (noise)" \
   sh -c "sed -n '/^== billing/,/^== /p' '$OUT' | grep -q 'hits: 1   (docs 1)' && sed -n '/^== billing/,/^== /p' '$OUT' | grep -q 'CHANGELOG.md:3: .*\[docs\]'"
 check "  ...worker: no hits (absent)" out_has "with no hits: worker"
@@ -354,6 +362,11 @@ check "  ...limits stated" out_has "No hits is not proof of not affected"
 cp "$OUT" "$T/discover-1.txt"
 run discover.sh --skip=api --skip=web "/v2/orders"
 check "  ...same output on a second run" diff "$T/discover-1.txt" "$OUT"
+
+run discover.sh --skip=api --skip=web --skip=billing --skip=worker "FAKE_SECRET_VALUE_123"
+expect_rc 0 "discover.sh with the secret value itself as the key"
+check "  ...counted, never printed outside the key line" \
+  sh -c "grep -q 'hits: 2   (secret 2)' '$OUT' && [ \"\$(grep -c FAKE_SECRET_VALUE_123 '$OUT')\" -eq 2 ]"
 
 run discover.sh --skip=api --skip=web "api.v2"
 expect_rc 0 "discover.sh with a regex-looking key"
@@ -461,6 +474,18 @@ check "every script sources lib.sh" \
 check "every script uses set -euo pipefail" \
   sh -c "for f in refs show discover; do grep -q '^set -euo pipefail' '$SKILL_DIR/'\$f.sh || exit 1; done"
 check "lib.sh closes stdin" grep -q '^exec </dev/null' "$SKILL_DIR/lib.sh"
+check "subagent-prompt.md forbids copying credential values" \
+  grep -q 'Never copy a credential value into the report' "$SKILL_DIR/subagent-prompt.md"
+check "subagent-prompt.md says .env files exist in checkouts and worktrees" \
+  grep -q 'contain git-ignored `.env` files' "$SKILL_DIR/subagent-prompt.md"
+for flag in "--exclude='.env*'" "--exclude='*.pem'" "--exclude='*.key'" "--exclude='id_rsa*'" \
+  "--exclude='credentials*'" "--exclude-dir=node_modules" "--exclude-dir=.git" \
+  "-not -name '.env*'" "-not -name '*.pem'" "-not -path '*/node_modules/*'"; do
+  check "subagent-prompt.md search forms keep $flag" grep -qF -- "$flag" "$SKILL_DIR/subagent-prompt.md"
+done
+check "both templates say credential values never appear" \
+  sh -c "grep -q 'Credential values .* never appear in' '$SKILL_DIR/templates/app.md' && grep -q 'Credential values .* never appear in' '$SKILL_DIR/templates/00-systemic.md'"
+check "SKILL.md redacts credentials before writing" grep -q 'replace each with `\[redacted\]`' "$SKILL_DIR/SKILL.md"
 check "SKILL.md re-invokes the skill in later turns (the grant is per turn)" \
   grep -q 'invoke this skill again with the Skill tool' "$SKILL_DIR/SKILL.md"
 
