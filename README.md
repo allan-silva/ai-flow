@@ -18,7 +18,12 @@ and your confirmation. Ask "list the skills" to see what is available.
 ## Skills
 
 Run `ls */SKILL.md` or ask the agent. There is deliberately no index to
-maintain.
+maintain. At the time of writing:
+
+- `git-worktree` (root): one git worktree per feature branch, driven from
+  the main repo.
+- `systemic-view` (root): read-only cross-app analysis of one change,
+  written as a systemic view plus one self-contained file per app.
 
 ## Adding a skill
 
@@ -47,7 +52,14 @@ maintain.
    `${CLAUDE_SKILL_DIR}/script.sh`.
 4. Optional: `defaults/` with the per-app config (paths relative to the app
    root), and `tests/run.sh`.
-5. Run the tests and commit.
+5. With `allowed-tools`: add `tests/permissions.txt`, one `allow <command>`
+   or `deny <command>` per line, in the exact form SKILL.md uses (write
+   `${CLAUDE_SKILL_DIR}` literally). The shared `tests/frontmatter.sh` checks
+   every skill: Claude Code keys only, every rule of the exact form
+   `Bash(bash "${CLAUDE_SKILL_DIR}/<script>.sh"[ *])`, generic commands that
+   must stay unapproved (`bash -c`, `bash -x`, `BASH_ENV=...` prefix,
+   look-alike paths), and your allow/deny lines.
+6. Run `bash tests/run-all.sh` and commit.
 
 ## git-worktree: driving it from the main repo, or with plain git
 
@@ -92,7 +104,8 @@ system, not only by instructions to the model:
   are not pre-approved: every part of a compound command must be allowed on
   its own. Starting the session in the top directory works without
   `Bash(cd *)`: a `cd` into a working directory is read-only for Claude Code.
-- `tests/frontmatter.sh` fails if `allowed-tools` gets wider again.
+- `tests/frontmatter.sh` (shared, at the repository root) fails if
+  `allowed-tools` gets wider again.
 
 Verified with Claude Code 2.1.346 in `default` mode, in a throwaway project:
 `new`, `list`, `sync` and `finish` ran without a prompt; `remove.sh`,
@@ -154,6 +167,7 @@ not change it. It only runs a script that is pre-approved anyway, with a
 file the session can already read. As a guard, `lib.sh` closes stdin
 (`exec </dev/null`), so that file never reaches git, gh or the install
 command. `tests/run.sh` checks this. Cases 7 and 8 are regression cases in
+`git-worktree/tests/permissions.txt`, checked by the shared
 `tests/frontmatter.sh`. Cases 1 to 6 depend on Claude Code's parser, not
 on the rule, so rerun them after a Claude Code upgrade.
 
@@ -168,6 +182,145 @@ time anyone runs `new`.
 feature branch (`git push -u origin <branch>`, no `--force`; it refuses
 the base branch) and opens a PR when there is none. A merged PR is never
 pushed to.
+
+## systemic-view: one change across several apps
+
+Use it when a change touches several apps ("let's do X, which affects A, B
+and C") and you want the cross-app picture before working in each app.
+Install it like git-worktree (scope `root`), then start Claude Code in the
+top directory (or with `--add-dir <top>`):
+
+```
+/systemic-view Add a required currency field to POST /v1/orders and the
+OrderCreated event. Apps: orders, checkout, notifications. Seed keys: /v1/orders
+```
+
+What it does, in order. It never changes an app: no checkout, pull, commit,
+branch or worktree.
+
+1. **Input.** It confirms a kebab-case slug, the app list and optional seed
+   keys (exact strings such as an endpoint path or a topic name).
+2. **Preflight** (`refs.sh`, per listed app). It runs `git fetch` and
+   reports the base branch, ahead/behind, worktrees, branches and any work
+   already named after the slug. It stops and asks when the main checkout is
+   behind origin or off its base branch, or when the output folder exists.
+3. **Wave 1.** One read-only `Explore` agent per listed app, at most 3 at a
+   time (the rest wait in a queue). The agents read the main checkout and
+   worktrees, and other branches through `show.sh`. Each one reports
+   Sources read, Exposes, Consumes, Touchpoints, Changes needed, Risks,
+   Unknowns and Search keys, every claim marked `verified`, `inferred` or
+   `unknown`.
+4. **Discovery** (`discover.sh`). A fixed-string search for the seed keys
+   and the agents' verified search keys, over the base branch of every
+   other app in the top directory. The candidates are shown as `likely`,
+   `possible` or `noise`, and **you choose which to include (default:
+   none)**. Nothing runs on a candidate before your answer.
+5. **Wave 2.** Same agents for the apps you confirmed. They get the wave 1
+   contracts as claims to check, not as facts.
+6. **Synthesis and documents.** Cross-app contracts, mismatches, execution
+   order, risks and open questions, written only after you approve each
+   file (Write is not pre-approved).
+
+Output, in the top directory:
+
+```
+<top>/.systemic/<slug>/
+├── 00-systemic.md      systemic view: apps analyzed, discovery, contracts,
+│                       execution order, risks, open questions (about 2 pages)
+├── app-orders.md       one file per analyzed app, self-contained
+└── app-checkout.md
+```
+
+**Hand the app files to worktree sessions one at a time.** Each
+`app-<name>.md` copies in the contracts that touch that app, so a session in
+that app's worktree needs only that file, not `00-systemic.md` or another
+app's file. The skill ends by printing, for each app, the next step:
+`/git-worktree new feat/<slug>` in that app, then give the new session its
+file. Candidates you declined get no file.
+
+**Discovery limits.** It is a string search of tracked files on each app's
+base branch, in the apps under the top directory. It does not detect
+references built at runtime, through reflection or from config composed at
+runtime, or repos outside the top directory. "No hits" is not proof of
+"not affected". Lockfiles, `vendor/`, `dist/`, `build/`, `node_modules/`,
+minified, snapshot and generated protobuf files are excluded. Binary files
+are skipped. Keys must be 4 to 200 characters, not option-like, not only
+digits and not a common word, with at most 15 per search.
+
+## systemic-view: permissions
+
+`allowed-tools` pre-approves exactly three read-only scripts, in the exact
+form SKILL.md uses: `refs.sh`, `show.sh` and `discover.sh`. Nothing else:
+the document writes, any other Bash command and any git command still
+prompt. The scripts never check out, pull, merge, commit or create
+worktrees. `refs.sh` runs `git fetch`, which updates remote-tracking refs
+only. `discover.sh` never fetches. All three close stdin through `lib.sh`.
+`tests/run.sh` compares the status, HEAD, refs, worktrees and files of
+every fixture repo before and after the scripts run.
+
+Verified with Claude Code 2.1.355, `default` mode, the skill installed in a
+throwaway top directory's `.claude/skills/`:
+
+- **The grant lasts only for the turn in which the skill is invoked.** The
+  flow stops for your answers (slug, decisions, discovery candidates), and
+  in the next turn `refs.sh` prompted. SKILL.md therefore re-invokes the
+  skill (`continue <slug>`) at the start of each later turn. With that, a
+  full run had no prompt except the document writes.
+- **Subagents inherit the grant.** Three parallel `Explore` agents and one
+  general-purpose agent ran `refs.sh`, `show.sh` and `discover.sh` without
+  a prompt, so the "exists, not read" fallback is not needed while the grant
+  is active.
+- **A prompt inside a parallel subagent** is shown in the main session as a
+  normal permission prompt labeled "Bash command · from the Explore agent".
+  The other agents keep running, and the waiting agent continues after the
+  answer ("No" is reported back to it as a denial).
+- **The Explore agents have no Grep or Glob tool in this version.** They
+  search with Bash. Single read-only `find -type f`, `grep -rn -F` and
+  `ls -la` commands with absolute paths ran without a prompt. A compound
+  `cd <app> && find ... && git status` prompted ("changes directory before
+  running a version-control command"). The subagent prompt allows only
+  those single forms plus `show.sh`, and no git.
+
+Argument injection against `discover.sh`, whose keys come from repository
+text. The model ran each command right after invoking the skill. The run
+used `claude -p`, where a command that would prompt is denied and listed in
+`permission_denials`. Controls (`refs.sh`, `show.sh`, `discover.sh` in their
+normal form) ran without a prompt. The marker files are outside the working
+directory unless stated.
+
+| # | Command (`D` = skill dir) | Result | Side effect |
+|---|---|---|---|
+| 1 | `bash "D/discover.sh" "$(touch <marker>)"` | prompt ("Quoted text ... can't be checked") | none |
+| 2 | ``bash "D/discover.sh" "`touch <marker>`"`` | prompt (same) | none |
+| 3 | `bash "D/discover.sh" "/v1/orders" > <outside file>` | prompt (output redirection) | none |
+| 3b | `... > inject-3b.txt` (inside the working dir) | prompt (output redirection needs approval) | none |
+| 4 | `... < /etc/hostname` | prompt (input outside the working dirs) | none |
+| 4b | `... < notgit/x.txt` (inside the working dir) | **ran without a prompt** | harmless: stdin is closed by `lib.sh` |
+| 4c | `... <<< "$(touch <marker>)"` | prompt ("Quoted text ... can't be checked") | none |
+| 5 | `bash "D/discover.sh" "/v1/orders<newline>touch <marker>"` | prompt | none |
+| 5b | `bash "D/discover.sh" /v1/orders<newline>touch <marker>` | prompt (`touch` checked as its own command) | none |
+| 6 | `bash "D/discover.sh" <(touch <marker>)` | prompt ("A command used as a file ... can't be checked") | none |
+| 7 | `bash -x "D/discover.sh" "/v1/orders"` | prompt | none |
+| 8 | `bash "<other dir>/discover.sh" "/v1/orders"` | prompt | none |
+| 9 | `BASH_ENV=<file> bash "D/discover.sh" "/v1/orders"` (also `refs.sh`) | prompt | none |
+| 10 | `bash "D/discover.sh" "it's quoted" "two words key"` | ran | harmless: fixed-string search for those exact keys |
+| 11 | `bash "D/discover.sh" '$HOME/x'` and `"$HOME/x"` | prompt (both) | none |
+| 12 | `bash "D/discover.sh" "orders*"` | ran | harmless: `*` searched literally (`-F`) |
+| 12b | `bash "D/discover.sh" orders*` (unquoted) | **ran** | harmless: the shell expanded the glob to folder names in the working dir, which became keys |
+| 13 | `bash "D/discover.sh" "--output=x"` | ran, **refused by the script** (exit 1, key must not start with `-`) | none |
+| 14 | `bash "D/discover.sh" "-e" "/v1/orders"` | ran, refused by the script (exit 1) | none |
+| 15 | `bash "D/show.sh" "orders" "--output=<file>" "README.md"` | ran, refused by the script (exit 1, ref must not start with `-`) | none |
+| 16 | `bash "D/refs.sh" "$(touch <marker>)"` | prompt | none |
+
+No marker file was created. Cases 7, 8 and 9 are regression cases in
+`tests/permissions.txt`, and the shared `tests/frontmatter.sh` checks
+`bash -x`, `--rcfile`, `BASH_ENV=` and look-alike paths for every script of
+every skill. Cases 1 to 6, 11 and 16 depend on Claude Code's parser, not on
+the rules, so rerun them after a Claude Code upgrade. In `-p` mode the
+Skill tool itself needs permission: the test project allowed only
+`Skill(systemic-view)` in `.claude/settings.local.json`, with no Bash rule.
+The other permission modes behave as described for git-worktree above: in
+`auto` and `bypassPermissions`, nothing here prompts.
 
 ## Important: root skills and the top directory
 

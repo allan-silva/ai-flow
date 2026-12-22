@@ -12,7 +12,8 @@ There is no manual index. The skills are the folders that contain a `SKILL.md`.
 ├── app_1/                     ← git repo
 │   └── .claude/skills/        ← skills with scope: app
 ├── app_2/
-└── .worktrees/<app>/<type>-<name>/
+├── .worktrees/<app>/<type>-<name>/
+└── .systemic/<slug>/          ← documents written by systemic-view
 ```
 
 ## Skill folder conventions
@@ -28,6 +29,9 @@ There is no manual index. The skills are the folders that contain a `SKILL.md`.
   `git-worktree/defaults/.claude/worktree.json` installs as
   `<app>/.claude/worktree.json`.
 - `<skill>/tests/` (optional): run with `bash <skill>/tests/run.sh`.
+- `<skill>/tests/permissions.txt` (required when the skill has
+  `allowed-tools`): `allow <command>` / `deny <command>` lines checked by
+  the shared `tests/frontmatter.sh`.
 
 ## List skills
 
@@ -85,5 +89,7 @@ When asked to install skills X, Y, ... for app Z:
   `${CLAUDE_SKILL_DIR}` path. Never `Bash(bash *)` or `Bash(cd *)`.
   Destructive actions live in their own script, left out of `allowed-tools`,
   so Claude Code prompts before they run.
-- Run the skill's tests before committing.
+- Scripts source a shared `lib.sh` that closes stdin (`exec </dev/null`).
+- Run `bash tests/run-all.sh` before committing: the shared frontmatter
+  check for every skill, then each skill's `tests/run.sh`.
 - Write everything in English.
