@@ -247,6 +247,29 @@ minified, snapshot and generated protobuf files are excluded. Binary files
 are skipped. Keys must be 4 to 200 characters, not option-like, not only
 digits and not a common word, with at most 15 per search.
 
+It searches the **local** base branch of each app, which can be behind
+origin: unlisted apps do not go through `refs.sh`, and `discover.sh` never
+fetches. Each app gets a line such as
+`freshness: behind 1, ahead 0 of origin/main (last fetch, not refreshed now)`,
+and the apps behind are listed as stale. Their hits, or their "no hits", may
+be outdated: update those checkouts yourself and ask for discovery again.
+
+**Credentials.** The main checkouts and the worktrees hold git-ignored
+`.env` files (`git-worktree` copies them into every worktree), so:
+
+- the agents search only with `grep`/`find` forms that exclude `.env*`,
+  `*.pem`, `*.key`, `*.p12`, `id_rsa*`, `credentials*` and `node_modules`,
+  never read credential files, and never copy a credential value into a
+  report (only `file:line` and "contains a credential");
+- `discover.sh` labels hits in credential-like files that are tracked by
+  mistake (`.env*`, `*.pem`, `*.key`, `*.p12`, ssh keys, `credentials*`,
+  `*secret*`) as `secret`. It prints their path, line and count, never their
+  content (`[content hidden: credential file]`). A hit only in such a file
+  makes a candidate `possible`, not `likely`;
+- before writing each document, the skill checks it for credential values
+  and replaces them with `[redacted]`. Both templates state that credential
+  values never appear in them.
+
 ## systemic-view: permissions
 
 `allowed-tools` pre-approves exactly three read-only scripts, in the exact
@@ -280,6 +303,19 @@ throwaway top directory's `.claude/skills/`:
   `cd <app> && find ... && git status` prompted ("changes directory before
   running a version-control command"). The subagent prompt allows only
   those single forms plus `show.sh`, and no git.
+- **The search forms with credential exclusions also run without a
+  prompt** in an Explore subagent:
+  `grep -rn -F --exclude='.env*' --exclude='*.pem' --exclude='*.key' --exclude='*.p12' --exclude='id_rsa*' --exclude='credentials*' --exclude-dir=node_modules --exclude-dir=.git -- '<text>' '<abs path>'`
+  and the matching `find ... -not -name '.env*' ... -not -path '*/node_modules/*'`.
+  A narrower form excluding only `.env*` still returned a line from an
+  ignored `*.pem`, so the wider list is used.
+- **End-to-end secret check.** A fake key (`FAKE_SECRET_VALUE_123`) was put
+  in ignored `.env` files in a main checkout, in a worktree copy and in a
+  second app, and in an ignored `*.pem`, each on the same line as a
+  searched key. After a full run (4 listed apps, 1 confirmed candidate),
+  `grep -r FAKE_SECRET_VALUE_123` found it in no generated document, and the
+  session transcripts show it in no agent report and in no tool result:
+  no agent saw it.
 
 Argument injection against `discover.sh`, whose keys come from repository
 text. The model ran each command right after invoking the skill. The run
