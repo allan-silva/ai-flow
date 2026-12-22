@@ -44,35 +44,32 @@ cat >"$STUB/pip" <<'EOF'
 #!/usr/bin/env bash
 printf 'pip %s | cwd=%s\n' "$*" "$(pwd -P)" >>"$STUB_LOG"
 EOF
-# gh stub: per branch (/ -> _), $GH_STUB_DIR/<key> holds the PR state and
-# $GH_STUB_DIR/<key>.oid its headRefOid. Set them with gh_set in the tests.
+# gh stub: per branch (/ -> _), $GH_STUB_DIR/<key> lists that branch's PRs,
+# one "<state> <headRefOid>" line each, newest first. Set it with gh_set
+# (one PR) and gh_add (one more, newer PR). `pr list` builds the JSON and
+# applies --jq with the real jq. Every call is logged to calls.log.
 cat >"$STUB/gh" <<'EOF'
 #!/usr/bin/env bash
 key() { printf '%s' "$1" | tr '/' '_'; }
+printf '%s\n' "$*" >>"$GH_STUB_DIR/calls.log"
 case "${1:-} ${2:-}" in
-  "pr view")
-    f="$GH_STUB_DIR/$(key "$3")"
-    [ -f "$f" ] || { echo "no pull requests found for branch \"$3\"" >&2; exit 1; }
-    field=""
-    shift 3
+  "pr list")
+    shift 2; head=""; expr=""
     while [ "$#" -gt 0 ]; do
-      case "$1" in --json) field="$2"; shift ;; esac
+      case "$1" in --head) head="$2"; shift ;; --jq) expr="$2"; shift ;; esac
       shift
     done
-    case "$field" in
-      state) cat "$f" ;;
-      headRefOid) cat "$f.oid" 2>/dev/null || true ;;
-      *) echo "gh stub: unsupported --json $field" >&2; exit 1 ;;
-    esac ;;
+    f="$GH_STUB_DIR/$(key "$head")"
+    json="[" sep=""
+    if [ -f "$f" ]; then
+      while read -r st oid; do
+        json="$json$sep{\"state\":\"$st\",\"headRefOid\":\"$oid\"}"; sep=","
+      done <"$f"
+    fi
+    json="$json]"
+    if [ -n "$expr" ]; then printf '%s' "$json" | jq -r "$expr"; else printf '%s\n' "$json"; fi ;;
   "pr create")
-    shift 2; head=""; title=""
-    while [ "$#" -gt 0 ]; do
-      case "$1" in --head) head="$2"; shift ;; --title) title="$2"; shift ;; esac
-      shift
-    done
-    echo OPEN >"$GH_STUB_DIR/$(key "$head")"
-    git rev-parse "$head" >"$GH_STUB_DIR/$(key "$head").oid"
-    printf 'create head=%s title=%s\n' "$head" "$title" >>"$GH_STUB_DIR/create.log"
+    printf 'create %s\n' "$*" >>"$GH_STUB_DIR/create.log"
     echo "https://github.example/pr/1" ;;
   *) echo "gh stub: unsupported: $*" >&2; exit 1 ;;
 esac
@@ -118,13 +115,22 @@ check() {
 out_has() { grep -q -- "$1" "$OUT"; }
 section() { printf '\n## %s\n' "$1"; }
 
-# gh_set <branch> <state> [headRefOid]: configure the gh stub.
+# gh_set <branch> <state> [headRefOid]: the branch has exactly this one PR.
 gh_set() {
   local k
   k="$(printf '%s' "$1" | tr '/' '_')"
-  echo "$2" >"$GH_STUB_DIR/$k"
-  if [ "$#" -ge 3 ]; then echo "$3" >"$GH_STUB_DIR/$k.oid"; fi
+  printf '%s %s\n' "$2" "${3:-}" >"$GH_STUB_DIR/$k"
 }
+# gh_add <branch> <state> [headRefOid]: add a newer PR for the same branch.
+gh_add() {
+  local k f
+  k="$(printf '%s' "$1" | tr '/' '_')"
+  f="$GH_STUB_DIR/$k"
+  { printf '%s %s\n' "$2" "${3:-}"; cat "$f" 2>/dev/null || true; } >"$f.new"
+  mv "$f.new" "$f"
+}
+no_pr_created() { ! grep -q "head $1" "$GH_STUB_DIR/create.log" 2>/dev/null; }
+not_on_origin() { test -z "$(git -C "$REMOTE" branch --list "$1")"; }
 
 # --- fixture ----------------------------------------------------------------------
 # fixture <name>: sets REMOTE, TOP, APP (main repo), OTHER (second clone).
@@ -176,9 +182,12 @@ main_untouched() { # main repo still on main, no tracked changes
 
 # ==================================================================================
 section "static safety checks"
-# Ignores comment lines and messages that say "no --force".
+# Ignores comment lines and messages that say "no --force". --force-with-lease
+# (in push_branch only) is allowed; a plain --force is not.
 check "no --force, reset --hard, rm -rf or eval in scripts" \
-  sh -c "! grep -hE -- '--force|reset --hard|rm -rf|(^|[^a-z_])eval ' '$SKILL_DIR'/*.sh | grep -vE '^[[:space:]]*#|no --force'"
+  sh -c "! grep -hE -- '--force([^-]|\$)|reset --hard|rm -rf|(^|[^a-z_])eval ' '$SKILL_DIR'/*.sh | grep -vE '^[[:space:]]*#|no --force'"
+check "only lib.sh runs git push, and only inside push_branch" \
+  sh -c "test \"\$(grep -lE '^[[:space:]]*git push' '$SKILL_DIR'/*.sh)\" = '$SKILL_DIR/lib.sh' && test \"\$(grep -cE '^[[:space:]]*git push' '$SKILL_DIR/lib.sh')\" = 2"
 # Frontmatter keys and allowed-tools (issue #2, permission hardening).
 check "frontmatter and allowed-tools checks (tests/frontmatter.sh)" \
   sh -c "bash '$SKILL_DIR/tests/frontmatter.sh' >'$T/frontmatter.log' 2>&1"
@@ -330,12 +339,14 @@ commit_in "$WT" a.txt "a" "feature a"
 upstream_commit b.txt "b" "upstream b"
 run "$WT" sync.sh
 expect_rc 0 "sync on an unpublished branch"
-check "used rebase" out_has "rebasing onto origin/main"
+check "used rebase" out_has "Rebasing 'feat/rb' onto origin/main"
 check "history is linear (no merge commits)" test -z "$(git -C "$WT" rev-list --merges origin/main..HEAD)"
 check "origin/main is an ancestor of HEAD" git -C "$WT" merge-base --is-ancestor origin/main HEAD
 check "main repo fast-forwarded too" \
   test "$(git -C "$APP" rev-parse HEAD)" = "$(git -C "$APP" rev-parse origin/main)"
+check "unpublished branch is not pushed" not_on_origin feat/rb
 
+# Published branch: rebase (never merge), then --force-with-lease.
 WT="$TOP/.worktrees/app/feat-pub"
 run "$APP" new.sh feat/pub
 commit_in "$WT" p.txt "p" "feature p"
@@ -344,9 +355,66 @@ OLD="$(git -C "$WT" rev-parse HEAD)"
 upstream_commit c.txt "c" "upstream c"
 run "$WT" sync.sh
 expect_rc 0 "sync on a published branch"
-check "used merge" out_has "merging origin/main"
-check "HEAD is a merge commit" test "$(git -C "$WT" rev-list --parents -n 1 HEAD | wc -w | tr -d ' ')" = 3
-check "published commit not rewritten" git -C "$WT" merge-base --is-ancestor "$OLD" HEAD
+check "  ...used rebase, not merge" sh -c "grep -q \"Rebasing 'feat/pub' onto origin/main\" '$OUT' && ! grep -qi merging '$OUT'"
+check "  ...no merge commits" test -z "$(git -C "$WT" rev-list --merges origin/main..HEAD)"
+check "  ...origin/main is an ancestor of HEAD" git -C "$WT" merge-base --is-ancestor origin/main HEAD
+check "  ...commit rewritten (rebased)" test "$(git -C "$WT" rev-parse HEAD)" != "$OLD"
+check "  ...pushed with --force-with-lease" out_has "Pushing 'feat/pub' with --force-with-lease (origin/feat/pub expected at $OLD)"
+check "  ...origin/feat/pub is the rebased HEAD" \
+  test "$(git -C "$REMOTE" rev-parse refs/heads/feat/pub)" = "$(git -C "$WT" rev-parse HEAD)"
+run "$WT" sync.sh
+expect_rc 0 "sync again with nothing new"
+check "  ...nothing pushed" out_has "already up to date: nothing pushed"
+
+# origin/<branch> has a commit the local branch never had: stop.
+git -C "$OTHER" fetch -q origin
+git -C "$OTHER" switch -q -c feat/pub origin/feat/pub
+commit_in "$OTHER" remote-only.txt "r" "pushed from elsewhere"
+git -C "$OTHER" push -q origin feat/pub
+git -C "$OTHER" switch -q main
+REMOTE_PUB="$(git -C "$REMOTE" rev-parse refs/heads/feat/pub)"
+LOCAL_PUB="$(git -C "$WT" rev-parse HEAD)"
+upstream_commit c2.txt "c2" "upstream c2"
+run "$WT" sync.sh
+expect_rc 2 "sync when origin/<branch> has commits missing locally"
+check "  ...lists the missing commit" out_has "pushed from elsewhere"
+check "  ...local branch not rebased" test "$(git -C "$WT" rev-parse HEAD)" = "$LOCAL_PUB"
+check "  ...origin/feat/pub not overwritten" test "$(git -C "$REMOTE" rev-parse refs/heads/feat/pub)" = "$REMOTE_PUB"
+git -C "$WT" pull -q --rebase origin feat/pub
+run "$WT" sync.sh
+expect_rc 0 "sync after pulling the remote commit"
+check "  ...the remote commit is still on origin/feat/pub (rebased)" \
+  sh -c "git -C '$REMOTE' log --format=%s refs/heads/feat/pub | grep -q 'pushed from elsewhere'"
+
+# Published branch, conflict, `git rebase --continue`, then sync pushes.
+WT="$TOP/.worktrees/app/fix-pubconf"
+run "$APP" new.sh fix/pubconf
+commit_in "$WT" file.txt "feature line" "feature edits file.txt (published)"
+git -C "$WT" push -q -u origin fix/pubconf
+PUB_OLD="$(git -C "$WT" rev-parse HEAD)"
+upstream_commit file.txt "upstream line 2" "upstream edits file.txt again"
+run "$WT" sync.sh
+expect_rc 2 "sync of a published branch with a conflict"
+check "  ...nothing pushed yet" test "$(git -C "$REMOTE" rev-parse refs/heads/fix/pubconf)" = "$PUB_OLD"
+printf 'resolved\n' >"$WT/file.txt"
+git -C "$WT" add file.txt
+GIT_EDITOR=true git -C "$WT" rebase --continue >/dev/null 2>&1
+run "$WT" sync.sh
+expect_rc 0 "sync after 'git rebase --continue' (reflog shows the old tip)"
+check "  ...pushed the resolved branch" \
+  test "$(git -C "$REMOTE" rev-parse refs/heads/fix/pubconf)" = "$(git -C "$WT" rev-parse HEAD)"
+
+# push_branch never pushes the base branch.
+for b in main master; do
+  set +e
+  (cd "$WT" && bash -c '. "$1/lib.sh"; resolve_context; push_branch "$2"' _ "$SKILL_DIR" "$b") >"$OUT" 2>&1
+  RC=$?
+  set -e
+  expect_rc 1 "push_branch refuses '$b'"
+  check "  ...says it never pushes to the base" out_has "never push to the base branch"
+done
+MAIN_REMOTE="$(git -C "$REMOTE" rev-parse refs/heads/main)"
+check "  ...origin/main unchanged" test "$(git -C "$OTHER" rev-parse origin/main)" = "$MAIN_REMOTE"
 
 WT="$TOP/.worktrees/app/fix-conf"
 run "$APP" new.sh fix/conf
@@ -373,7 +441,7 @@ commit_in "$TOP/.worktrees/app/feat-root-rb" r.txt "r" "root rebase feature"
 upstream_commit d.txt "d" "upstream d"
 run "$APP" sync.sh feat/root-rb
 expect_rc 0 "sync feat/root-rb from the main repo (unpublished)"
-check "  ...used rebase" out_has "rebasing onto origin/main"
+check "  ...used rebase" out_has "Rebasing 'feat/root-rb' onto origin/main"
 check "  ...rebased onto the new origin/main" \
   git -C "$TOP/.worktrees/app/feat-root-rb" merge-base --is-ancestor origin/main HEAD
 check "  ...main repo untouched (on main, clean)" main_untouched
@@ -382,7 +450,9 @@ git -C "$TOP/.worktrees/app/feat-root-rb" push -q -u origin feat/root-rb
 upstream_commit e.txt "e" "upstream e"
 run "$APP" sync.sh feat/root-rb
 expect_rc 0 "sync feat/root-rb from the main repo (published)"
-check "  ...used merge" out_has "merging origin/main"
+check "  ...used rebase" out_has "Rebasing 'feat/root-rb' onto origin/main"
+check "  ...pushed with --force-with-lease" out_has "with --force-with-lease"
+check "  ...main repo untouched (on main, clean)" main_untouched
 
 run "$APP" sync.sh feat/nope
 expect_rc 1 "sync of an unknown branch"
@@ -403,13 +473,28 @@ check "nothing pushed" test -z "$(git -C "$REMOTE" branch --list feat/done)"
 rm "$WT/wip.txt"
 
 run "$WT" finish.sh
-expect_rc 2 "finish with PR not merged"
-check "reports awaiting merge" out_has "awaiting merge"
-check "branch pushed to origin" test -n "$(git -C "$REMOTE" branch --list feat/done)"
-check "upstream set" test "$(git -C "$WT" rev-parse --abbrev-ref '@{u}')" = origin/feat/done
-check "PR created with the commit subject as title" \
-  grep -q "create head=feat/done title=Add done feature" "$GH_STUB_DIR/create.log"
-check "worktree kept" test -d "$WT"
+expect_rc 2 "finish with no PR"
+check "  ...says no PR found and that it never pushes" out_has "no PR found for 'feat/done'.*never pushes or opens PRs"
+check "  ...nothing pushed" not_on_origin feat/done
+check "  ...no PR created" no_pr_created feat/done
+check "  ...worktree kept" test -d "$WT"
+
+# The user pushes and opens the PR themselves.
+git -C "$WT" push -q -u origin feat/done
+gh_set feat/done OPEN "$(git -C "$WT" rev-parse HEAD)"
+commit_in "$WT" d2.txt "d2" "local commit not pushed"
+run "$WT" finish.sh
+expect_rc 2 "finish with PR OPEN"
+check "  ...reports awaiting merge" out_has "awaiting merge"
+check "  ...local commit not pushed" \
+  test "$(git -C "$REMOTE" rev-parse refs/heads/feat/done)" = "$(git -C "$WT" rev-parse HEAD~1)"
+check "  ...no PR created" no_pr_created feat/done
+git -C "$WT" push -q origin feat/done
+
+gh_set feat/done CLOSED "$(git -C "$WT" rev-parse HEAD)"
+run "$WT" finish.sh
+expect_rc 2 "finish with PR CLOSED"
+check "  ...reports CLOSED, nothing pushed" out_has "CLOSED without merging; nothing was pushed"
 
 # Simulate the merge on the host: PR MERGED at the pushed head, and the
 # head branch auto-deleted on origin.
@@ -419,7 +504,56 @@ run "$WT" finish.sh
 expect_rc 2 "finish with PR merged asks for confirmation"
 check "prints the removal command" out_has "remove.sh' 'feat/done'"
 check "worktree still kept" test -d "$WT"
-check "merged + deleted remote branch is NOT re-created" test -z "$(git -C "$REMOTE" branch --list feat/done)"
+check "merged + deleted remote branch is NOT re-created" not_on_origin feat/done
+
+# Issue #7: a newer duplicate PR (closed, or open) for the same head.
+gh_add feat/done CLOSED "$(git -C "$WT" rev-parse HEAD)"
+run "$WT" finish.sh
+expect_rc 2 "finish: merged PR plus a newer CLOSED duplicate"
+check "  ...still sees the MERGED PR" out_has "is MERGED"
+gh_add feat/done OPEN "$(git -C "$WT" rev-parse HEAD)"
+run "$WT" finish.sh
+expect_rc 2 "finish: an OPEN PR wins over MERGED and CLOSED"
+check "  ...awaiting merge" out_has "awaiting merge"
+gh_set feat/done MERGED "$(git -C "$WT" rev-parse HEAD)"
+check "pr lookup uses gh pr list --state all, not gh pr view" \
+  sh -c "grep -q '^pr list --head feat/done --state all' '$GH_STUB_DIR/calls.log' && ! grep -q '^pr view' '$GH_STUB_DIR/calls.log'"
+
+# Local branch behind the merged PR head: nothing to lose, removal allowed.
+WTB="$TOP/.worktrees/app/feat-behind"
+run "$APP" new.sh feat/behind
+commit_in "$WTB" b1.txt "b1" "behind 1"
+BEHIND_LOCAL="$(git -C "$WTB" rev-parse HEAD)"
+commit_in "$WTB" b2.txt "b2" "behind 2"
+git -C "$WTB" push -q origin feat/behind
+gh_set feat/behind MERGED "$(git -C "$WTB" rev-parse HEAD)"
+git -C "$WTB" switch -q --detach
+git -C "$APP" branch -q -f feat/behind "$BEHIND_LOCAL"
+git -C "$WTB" switch -q feat/behind
+git -C "$REMOTE" branch -q -D feat/behind
+run "$WTB" finish.sh
+expect_rc 2 "finish: local branch behind the merged PR head"
+check "  ...says it is behind and asks for removal" \
+  sh -c "grep -q 'is behind the merged PR head' '$OUT' && grep -q \"remove.sh' 'feat/behind'\" '$OUT'"
+run "$APP" remove.sh feat/behind
+expect_rc 0 "  ...remove.sh accepts a branch behind the merged head"
+check "  ...worktree removed" test ! -e "$WTB"
+
+# No gh: stop, never push.
+WTG="$TOP/.worktrees/app/feat-nogh"
+run "$APP" new.sh feat/nogh
+commit_in "$WTG" g.txt "g" "no gh"
+mkdir -p "$T/nogh"
+for tool in git bash sh dirname basename grep sed tr head cat jq mktemp env; do
+  p="$(command -v "$tool" || true)"; [ -n "$p" ] && ln -sf "$p" "$T/nogh/$tool"
+done
+set +e
+(cd "$WTG" && PATH="$T/nogh" bash "$SKILL_DIR/finish.sh") <"$T/stdin.txt" >"$OUT" 2>&1
+RC=$?
+set -e
+expect_rc 1 "finish without gh"
+check "  ...error says gh is missing" out_has "gh is not available"
+check "  ...nothing pushed" not_on_origin feat/nogh
 
 WT2="$TOP/.worktrees/app/feat-extra"
 run "$APP" new.sh feat/extra
@@ -429,8 +563,8 @@ commit_in "$WT2" e2.txt "e2" "commit after the merge"
 run "$WT2" finish.sh
 expect_rc 2 "finish: PR merged but local has an extra commit"
 check "  ...lists the extra commit" out_has "commit after the merge"
-check "  ...nothing pushed" test -z "$(git -C "$REMOTE" branch --list feat/extra)"
-check "  ...no PR created" sh -c "! grep -q 'head=feat/extra' '$GH_STUB_DIR/create.log'"
+check "  ...nothing pushed" not_on_origin feat/extra
+check "  ...no PR created" no_pr_created feat/extra
 
 run "$WT" remove.sh feat/done
 expect_rc 2 "remove.sh from inside the worktree is refused"
@@ -496,10 +630,10 @@ WT4="$TOP/.worktrees/app/feat-root-fin"
 run "$APP" new.sh feat/root-fin
 commit_in "$WT4" f.txt "f" "Root finish feature"
 run "$APP" finish.sh feat/root-fin
-expect_rc 2 "finish feat/root-fin from the main repo"
-check "  ...awaiting merge" out_has "awaiting merge"
-check "  ...branch pushed" test -n "$(git -C "$REMOTE" branch --list feat/root-fin)"
-check "  ...PR created" grep -q "head=feat/root-fin" "$GH_STUB_DIR/create.log"
+expect_rc 2 "finish feat/root-fin from the main repo (no PR)"
+check "  ...no PR found" out_has "no PR found"
+check "  ...nothing pushed" not_on_origin feat/root-fin
+check "  ...no PR created" no_pr_created feat/root-fin
 gh_set feat/root-fin MERGED "$(git -C "$WT4" rev-parse HEAD)"
 run "$APP" finish.sh feat/root-fin
 expect_rc 2 "finish feat/root-fin after merge asks for confirmation"
@@ -521,7 +655,8 @@ expect_rc 1 "remove.sh with an unknown option"
 run "$APP" new.sh chore/empty
 run "$TOP/.worktrees/app/chore-empty" finish.sh
 expect_rc 2 "finish with no commits ahead"
-check "  ...no PR created" sh -c "! grep -q 'head=chore/empty' '$GH_STUB_DIR/create.log'"
+check "  ...no PR created" no_pr_created chore/empty
+check "gh pr create never called" test ! -e "$GH_STUB_DIR/create.log"
 
 # ==================================================================================
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
