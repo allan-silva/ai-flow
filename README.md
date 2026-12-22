@@ -68,8 +68,8 @@ Everything can be controlled from the main repo (`<top>/<app>`):
 ```
 /git-worktree new feat/login          # creates <top>/.worktrees/<app>/feat-login
 /git-worktree list
-/git-worktree sync feat/login         # rebase (unpublished) or merge (published)
-/git-worktree finish feat/login       # push + PR; after merge, prints the remove command
+/git-worktree sync feat/login         # rebase; if on origin, push with --force-with-lease
+/git-worktree finish feat/login       # no push, no PR; after merge, prints the remove command
 /git-worktree remove feat/login       # after merge only; Claude Code asks for permission
 ```
 
@@ -178,10 +178,14 @@ Review it before you use the skill, and treat a change to it in a PR like a
 change to a package manager script: it runs code on your machine the next
 time anyone runs `new`.
 
-**`finish.sh` is pre-approved on purpose.** It pushes only the current
-feature branch (`git push -u origin <branch>`, no `--force`; it refuses
-the base branch) and opens a PR when there is none. A merged PR is never
-pushed to.
+**`sync.sh` and `finish.sh` are pre-approved on purpose.** `finish.sh`
+never pushes and never opens a PR: it only reads the PR state and prints
+the removal command. `sync.sh` pushes only the current feature branch, and
+only when it is already on origin, through one helper (`push_branch` in
+`lib.sh`) that refuses `main`, `master` and the base branch. That push is
+`--force-with-lease=refs/heads/<branch>:<tip seen before the rebase>`,
+never a plain `--force`, and sync stops before the rebase when origin has
+commits the local branch never had, so a sync cannot delete pushed work.
 
 ## systemic-view: one change across several apps
 

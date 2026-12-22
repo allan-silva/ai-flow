@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Shared helpers for the git-worktree skill scripts.
 #
-# Sourced by new.sh, list.sh, sync.sh and finish.sh. Compatible with the
+# Sourced by new.sh, list.sh, sync.sh, finish.sh and remove.sh. Compatible with the
 # bash 3.2 shipped on macOS and with Linux: no mapfile, no associative
 # arrays, no GNU-only flags (no sed -i, grep -P, readlink -f, realpath).
 #
@@ -210,6 +210,28 @@ fetch_origin() {
   fi
 }
 
+# ----------------------------------------------------------------- push ----
+
+# push_branch <branch> [<lease sha>]: the ONLY place where the scripts push.
+# Refuses main, master and the base branch. Without a lease it is a plain
+# push; with one it is `--force-with-lease=refs/heads/<branch>:<sha>`, which
+# git rejects unless origin's branch is still exactly <sha>. Never --force.
+push_branch() {
+  local branch="$1" lease="${2:-}" base
+  base="$(base_branch)"
+  case "$branch" in
+    "" | main | master | "$base") die "refusing to push '${branch:-<empty>}': never push to the base branch" ;;
+  esac
+  git check-ref-format --branch "$branch" >/dev/null 2>&1 ||
+    die "refusing to push '$branch': not a valid branch name"
+  if [ -n "$lease" ]; then
+    git push --quiet -u --force-with-lease="refs/heads/$branch:$lease" \
+      origin "refs/heads/$branch:refs/heads/$branch"
+  else
+    git push --quiet -u origin "refs/heads/$branch:refs/heads/$branch"
+  fi
+}
+
 # ------------------------------------------------- main repo (read-only) ----
 
 # refresh_main_repo: the main repo is a read-only reference. The only change
@@ -289,16 +311,20 @@ worktree_path_for_branch() {
 
 # pr_state <branch>: prints OPEN, CLOSED, MERGED, or nothing when there is no
 # PR (or gh is unavailable). Run from inside the repository.
-pr_state() {
-  have gh || return 0
-  gh pr view "$1" --json state --jq .state 2>/dev/null || true
-}
+pr_state() { have gh || return 0; pr_pick "$1" state; }
 
 # pr_head_oid <branch>: prints the PR's head commit (headRefOid), or nothing
 # when there is no PR or gh is unavailable. Run from inside the repository.
-pr_head_oid() {
-  have gh || return 0
-  gh pr view "$1" --json headRefOid --jq .headRefOid 2>/dev/null || true
+pr_head_oid() { have gh || return 0; pr_pick "$1" headRefOid; }
+
+# pr_pick <branch> <field>: prints <field> of the PR chosen among ALL PRs
+# whose head is <branch>: OPEN first, then MERGED, then CLOSED (newest first
+# within each state). `gh pr view <branch>` is not used: it only sees the
+# most recent PR, and is unreliable once the head branch was deleted.
+pr_pick() {
+  gh pr list --head "$1" --state all --limit 50 --json state,headRefOid \
+    --jq "(map(select(.state==\"OPEN\")) + map(select(.state==\"MERGED\")) + map(select(.state==\"CLOSED\")))[0].$2 // empty" \
+    2>/dev/null || true
 }
 
 # commits_not_in <oid> [dir]: prints `git log --oneline <oid>..HEAD` for the
@@ -314,7 +340,8 @@ commits_not_in() {
 }
 
 # check_head_matches_pr <dir> <branch> <oid>: returns when the worktree HEAD
-# is exactly the PR head; otherwise exits 2 listing what would be lost.
+# is the PR head or an ancestor of it (nothing would be lost); otherwise
+# exits 2 listing what would be lost.
 check_head_matches_pr() {
   local dir="$1" branch="$2" oid="$3" head extra
   [ -n "$oid" ] ||
@@ -329,7 +356,9 @@ check_head_matches_pr() {
     printf '%s\n' "$extra" | sed 's/^/  /'
     decision "the PR for '$branch' is merged, but the local branch has commits that are not in it. Nothing was pushed, no PR was created, nothing was removed. Open a new branch/PR for them, or discard them yourself."
   fi
-  decision "local '$branch' ($head) is behind the merged PR head ($oid). No commits would be lost, but it is not the merged state; update the branch to $oid yourself before removing. Nothing was removed."
+  # Behind the merged head: every local commit is in the merged PR, so
+  # removing the branch loses nothing.
+  info "Local '$branch' ($head) is behind the merged PR head ($oid); all its commits are in the merged PR."
 }
 
 # ---------------------------------------------------------- ignored files ----

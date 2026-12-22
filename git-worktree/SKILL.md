@@ -62,17 +62,29 @@ started in the top directory), ask which app to use and run the script from
   not on the base branch, or has diverged from origin. Nothing was created.
   The main repo is a read-only reference: never commit, stash, reset, switch
   branches or merge there. The user fixes it.
-- **sync**: on a conflict, list the conflicting files from the output. Do not
-  resolve them unless the user asks. They can resolve and
-  `git rebase --continue` / `git merge --continue`, or abort with
-  `git rebase --abort` / `git merge --abort`. If the tree is dirty, ask
-  whether to commit or stash first.
-- **finish**:
-  - "awaiting merge": report the PR state and that nothing was removed.
+- **sync**: always a rebase onto `origin/<base>`, never a merge. When the
+  branch is on origin, sync pushes it after the rebase with
+  `--force-with-lease` (never a plain `--force`).
+  - On a conflict, list the conflicting files from the output. Do not
+    resolve them unless the user asks. They can resolve and
+    `git rebase --continue` (then run sync again to push), or abort with
+    `git rebase --abort`. Nothing was pushed.
+  - "origin/<branch> has commits that the local ... does not have": show the
+    listed commits. Nothing was rebased or pushed. Ask the user; never
+    discard them yourself.
+  - If the tree is dirty, ask whether to commit or stash first.
+- **finish**: only cleans up merged work. It never pushes and never opens
+  a PR; pushing and opening the PR are the user's job (or plain git/gh).
+  - "awaiting merge": report that the PR is OPEN and that nothing was
+    pushed or removed.
   - "CLOSED": the PR was closed without merging; nothing was pushed.
-  - "merged, but the local branch has commits that are not in it" (or "is
-    behind" / "differs"): show the listed commits. Nothing was pushed or
-    removed. Ask the user what to do; never discard commits yourself.
+  - "no PR found": nothing was pushed or removed. Do not push or open a PR
+    unless the user asks.
+  - "merged, but the local branch has commits that are not in it" (or
+    "differs"): show the listed commits. Nothing was pushed or
+    removed. Ask the user what to do; never discard commits yourself. A
+    local branch that is only behind the merged PR head loses nothing and
+    goes on to the removal confirmation.
   - "MERGED ... needs explicit confirmation": ask the user to confirm that
     the worktree folder and the local branch can be removed. If the output
     lists git-ignored files that would be deleted, show them and say so.
@@ -83,7 +95,7 @@ started in the top directory), ask which app to use and run the script from
     Claude Code asks for permission before it runs: that prompt is the
     real confirmation, so never try to avoid it.
 - **remove**: same checks as above (clean tree, PR merged, local branch
-  equal to the PR head). Its exit-2 messages mean nothing was removed.
+  equal to the PR head or behind it). Its exit-2 messages mean nothing was removed.
   - It stopped on git-ignored files: list them and ask whether they
     can be deleted. Only after an explicit "yes" for those files, re-run the
     printed command with `--discard-ignored`.
@@ -94,7 +106,10 @@ started in the top directory), ask which app to use and run the script from
 ## Rules
 
 - Never pass `--force`, never run `git reset --hard` or `rm -rf`, never use
-  `eval`.
+  `eval`. The only force push is sync's `--force-with-lease`, on the
+  feature branch.
+- Never push directly to the base branch (or `main`/`master`): the scripts
+  refuse it, and you never do it yourself.
 - Never touch the base branch, and never change the main repo except for the
   `git pull --ff-only` the scripts already do.
 - Run nothing for this skill unless the user invoked `/git-worktree` or

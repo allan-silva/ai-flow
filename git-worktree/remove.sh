@@ -3,7 +3,7 @@
 #   Run from the main repo, only after the user explicitly confirmed the
 #   removal. This script is deliberately NOT pre-approved in SKILL.md
 #   allowed-tools, so Claude Code asks for permission before it runs.
-#   Re-checks: clean tree, PR merged, HEAD == PR head, no unexpected
+#   Re-checks: clean tree, PR merged, HEAD == PR head (or behind it), no unexpected
 #   git-ignored files (unless --discard-ignored); then git worktree remove
 #   (no --force), git branch -D <branch>, git worktree prune.
 #
